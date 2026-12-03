@@ -351,3 +351,69 @@ def test_worker_pause_and_resume_preserves_consistency(tmp_path):
         cmd_q.put(CmdShutdown())
         worker.join(timeout=5.0)
 
+
+def test_worker_skips_unknown_blank_account_and_exports_note(tmp_path):
+    from openpyxl import load_workbook
+
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=30, delayMax=60),
+        lookup_delay_sec=(0.03, 0.05),
+        typing_delay_ms=(5, 10),
+        empty_confirm_ms=200,
+        lookup_timeout_sec=4.0,
+        add_batch_size=5,
+        batch_rest_sec=(0.03, 0.05),
+        canary_phone="0977374629",
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    worker = WorkerThread(
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data5", headless=True, canary_retry_delay_sec=0.1
+    )
+    worker.start()
+
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
+        cmd_q.put(CmdConfirmGroup())
+        grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+
+        results_xlsx = tmp_path / "results_unknown.xlsx"
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0375176768", "0375176768", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0972341507", "0972341507", "", "PENDING"),  # blank profile
+            ProcessedPhoneEntry("S1", 4, "3", "0336689440", "0336689440", "", "PENDING"),
+        ]
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=tmp_path / "in5.xlsx",
+                sheet="S1",
+                start_row=2,
+                group_name=grp.group_name,
+                entries=entries,
+                results_path=results_xlsx,
+            )
+        )
+        cmd_q.put(CmdStart())
+
+        _, seen = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=25.0
+        )
+        final_counts = [e for e in seen if isinstance(e, EvtStatsUpdated)][-1].counts
+        assert final_counts.get("ADDED") == 2
+        assert final_counts.get("UNKNOWN") == 1
+
+        wb = load_workbook(str(results_xlsx))
+        ws = wb["Results"]
+        rows = list(ws.iter_rows(min_row=2, values_only=True))
+        unknown_rows = [r for r in rows if r[3] == "0972341507"]
+        assert len(unknown_rows) == 1
+        assert "UNKNOWN" in str(unknown_rows[0][5])
+        assert unknown_rows[0][8]  # clear note populated
+        wb.close()
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+
+

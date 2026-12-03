@@ -19,6 +19,7 @@ STATUS_LABELS: dict[str, str] = {
     "RECHECK": "Cần quét lại (RECHECK)",
     "INVALID": "Số không hợp lệ (INVALID)",
     "DUPLICATE": "Trùng số (DUPLICATE)",
+    "UNKNOWN": "Không xác định (UNKNOWN)",
     "ERROR": "Lỗi (ERROR)",
     "UNVERIFIED": "Chưa xác minh (UNVERIFIED)",
 }

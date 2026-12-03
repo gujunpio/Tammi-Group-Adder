@@ -83,7 +83,10 @@ def empty_state_heading(dialog: Locator) -> Locator:
 
 def result_cards(dialog: Locator) -> Locator:
     """Search result card rows inside the dialog."""
-    return dialog.locator(".app-card")
+    return dialog.locator(
+        ".app-virtual-scroll-row:has(input[type='checkbox']), "
+        ".app-card:not(.app-virtual-scroll-row .app-card)"
+    )
 
 
 def card_phone_text(card: Locator) -> Locator:

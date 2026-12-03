@@ -89,6 +89,7 @@
       "0975059413": { name: "Lê Văn C", member: false },
       "0986038922": { name: "Phạm Thị D", member: false },
       "0375823040": { name: "Hoàng Văn E", member: false },
+      "0972341507": { name: "", member: false, unknown: true },
     };
 
     let memberCount = Number(params.get("initialMembers") ?? "599");
@@ -175,9 +176,10 @@
           const rec = window.__MOCK_DIRECTORY__[digits];
           currentResult = {
             empty: false,
+            unknown: Boolean(rec.unknown),
             digits,
-            formatted: formatPhone(digits),
-            name: rec.name,
+            formatted: rec.unknown ? "" : formatPhone(digits),
+            name: rec.unknown ? "" : rec.name,
             member: Boolean(rec.member),
           };
         } else {
@@ -274,6 +276,15 @@
       const boxChkCls = isChecked ? " ant-checkbox-checked" : "";
       const wrapperChkCls = isChecked ? " ant-checkbox-wrapper-checked" : "";
       const badgeHtml = r.member ? `<span class="member-badge">Thành viên</span>` : "";
+      const phoneAndNameHtml = r.unknown
+        ? ""
+        : `<div class="flex flex-col min-w-0">
+             <div class="flex items-center gap-2">
+               <p class="owner-name font-semibold text-base truncate"> ${r.formatted} </p>
+               ${badgeHtml}
+             </div>
+             <span class="text-text-secondary text-sm truncate ng-star-inserted">~ ${r.name}</span>
+           </div>`;
 
       host.innerHTML = `
         <app-virtual-scroll>
@@ -285,13 +296,7 @@
               <div class="app-virtual-scroll-row" data-index="1">
                 <div class="flex items-center gap-4 select-none cursor-pointer rounded-xl app-card ng-star-inserted">
                   <div class="flex items-center gap-3 flex-1 min-w-0">
-                    <div class="flex flex-col min-w-0">
-                      <div class="flex items-center gap-2">
-                        <p class="owner-name font-semibold text-base truncate"> ${r.formatted} </p>
-                        ${badgeHtml}
-                      </div>
-                      <span class="text-text-secondary text-sm truncate ng-star-inserted">~ ${r.name}</span>
-                    </div>
+                    ${phoneAndNameHtml}
                   </div>
                   <div nz-checkbox="" class="ant-checkbox-wrapper shrink-0${wrapperDisCls}${wrapperChkCls}" aria-label="Chọn ${r.formatted}">
                     <span class="ant-checkbox${boxDisCls}${boxChkCls}">

@@ -35,7 +35,7 @@ class GroupInfo:
 class LookupOutcome:
     """Classification of a single phone search in the 'Thêm thành viên' modal."""
 
-    status: str  # "TICKABLE" | "ALREADY_MEMBER" | "EMPTY" | "TIMEOUT"
+    status: str  # "TICKABLE" | "ALREADY_MEMBER" | "EMPTY" | "UNKNOWN" | "TIMEOUT"
     phone: str
     display_name: str = ""
 
@@ -162,11 +162,22 @@ class TammiPageDriver:
         if dialog.count() == 0 or not dialog.is_visible():
             return
         cancel_btn = selectors.dialog_cancel_button(dialog)
+        close_btn = selectors.dialog_close_button(dialog)
         if cancel_btn.count() > 0 and cancel_btn.is_visible():
             cancel_btn.click()
+        elif close_btn.count() > 0 and close_btn.is_visible():
+            close_btn.click()
         else:
             self.page.keyboard.press("Escape")
-        dialog.wait_for(state="hidden", timeout=timeout_ms)
+        try:
+            dialog.wait_for(state="hidden", timeout=timeout_ms)
+        except Exception:  # noqa: BLE001
+            # Fallback to Close button / Escape if first attempt did not dismiss.
+            if close_btn.count() > 0 and close_btn.is_visible():
+                close_btn.click()
+            else:
+                self.page.keyboard.press("Escape")
+            dialog.wait_for(state="hidden", timeout=timeout_ms)
 
     def selected_count(self) -> int:
         """Return the N in 'Đã chọn (N)' inside the open modal (0 if hidden)."""
@@ -204,6 +215,22 @@ class TammiPageDriver:
             if card_digits == target_digits:
                 return card
         return None
+
+    def _has_blank_unknown_card(self, dialog) -> bool:
+        """Return True when a result card is rendered with neither phone nor name."""
+        cards = selectors.result_cards(dialog)
+        count = cards.count()
+        for idx in range(count):
+            card = cards.nth(idx)
+            phone_loc = selectors.card_phone_text(card)
+            name_loc = selectors.card_display_name(card)
+            card_digits = digits_only(phone_loc.inner_text()) if phone_loc.count() > 0 else ""
+            display_name = (
+                _strip_leading_tilde(name_loc.inner_text()) if name_loc.count() > 0 else ""
+            )
+            if not card_digits and not display_name:
+                return True
+        return False
 
     def _is_card_already_member(self, card) -> bool:
         cb_input = selectors.card_checkbox_input(card)
@@ -244,6 +271,7 @@ class TammiPageDriver:
         last_keystroke_at = time.monotonic()
 
         empty_first_seen_at: float | None = None
+        unknown_first_seen_at: float | None = None
         deadline = last_keystroke_at + timeout_sec
         empty_confirm_sec = empty_confirm_ms / 1000.0
 
@@ -273,6 +301,7 @@ class TammiPageDriver:
 
             empty_loc = selectors.empty_state_heading(dialog)
             if empty_loc.count() > 0 and empty_loc.is_visible():
+                unknown_first_seen_at = None
                 now = time.monotonic()
                 if empty_first_seen_at is None:
                     empty_first_seen_at = now
@@ -282,10 +311,31 @@ class TammiPageDriver:
                     return LookupOutcome(status="EMPTY", phone=phone)
             else:
                 empty_first_seen_at = None
+                if self._has_blank_unknown_card(dialog):
+                    now = time.monotonic()
+                    if unknown_first_seen_at is None:
+                        unknown_first_seen_at = now
+                    if (now - last_keystroke_at) >= empty_confirm_sec and (
+                        now - unknown_first_seen_at
+                    ) >= empty_confirm_sec:
+                        return LookupOutcome(status="UNKNOWN", phone=phone)
+                else:
+                    unknown_first_seen_at = None
 
             self.page.wait_for_timeout(100)
 
         return LookupOutcome(status="TIMEOUT", phone=phone)
+
+    def _is_card_checked(self, card) -> bool:
+        cb_input = selectors.card_checkbox_input(card)
+        if cb_input.count() > 0 and cb_input.is_checked():
+            return True
+        wrapper = selectors.card_checkbox_wrapper(card)
+        if wrapper.count() > 0 and "ant-checkbox-wrapper-checked" in (
+            wrapper.get_attribute("class") or ""
+        ):
+            return True
+        return False
 
     def tick_current(self, phone: str, timeout_sec: float = 5.0) -> int:
         """Tick the enabled checkbox for ``phone`` and verify 'Đã chọn (N)' increases by 1."""
@@ -296,6 +346,8 @@ class TammiPageDriver:
             raise TammiPageError(f"Result card for {phone} disappeared before ticking")
         if self._is_card_already_member(card):
             raise TammiPageError(f"Refusing to tick already-member row for {phone}")
+        if self._is_card_checked(card):
+            raise TammiPageError(f"Checkbox for {phone} is already checked; refusing to uncheck")
 
         before = self.selected_count()
         wrapper = selectors.card_checkbox_wrapper(card)
@@ -359,16 +411,21 @@ class TammiPageDriver:
         return False, before_count, last_seen
 
     def recover_ui(self, max_attempts: int = 3) -> bool:
-        """Attempt to recover from an unexpected modal/dialog state."""
+        """Reset modal state cleanly by closing any open modal before reopening."""
         if not self.is_logged_in(timeout_ms=2000):
             raise SessionExpiredError("Tammi session expired")
 
         for attempt in range(1, max_attempts + 1):
             try:
-                self.page.keyboard.press("Escape")
+                if self.is_modal_open():
+                    self.close_modal(timeout_ms=4000)
+                else:
+                    self.page.keyboard.press("Escape")
                 self.page.wait_for_timeout(400 * attempt)
                 self.open_modal(timeout_ms=6000)
-                return True
+                if self.selected_count() == 0:
+                    return True
+                logger.warning("Modal reopened with non-zero selections (%d); retrying close.", self.selected_count())
             except SessionExpiredError:
                 raise
             except Exception as exc:  # noqa: BLE001

@@ -650,6 +650,8 @@ class WorkerThread(threading.Thread):
                 )
                 try:
                     if not self._driver.recover_ui():
+                        self._store.reset_selected_to_pending(self._job.id)
+                        self._selected_phones.clear()
                         self._emit(EvtBanner(level="red", message=strings_vi.BANNER_UI_ERROR))
                         self._set_state("PAUSED_ERROR", "Lookup timeout recovery failed")
                         break
@@ -657,6 +659,8 @@ class WorkerThread(threading.Thread):
                     self._selected_phones.clear()
                     continue
                 except SessionExpiredError:
+                    self._store.reset_selected_to_pending(self._job.id)
+                    self._selected_phones.clear()
                     self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
                     self._set_state("PAUSED_ERROR", "Session expired")
                     break
@@ -699,6 +703,18 @@ class WorkerThread(threading.Thread):
                     phone_rec.phone,
                     "ALREADY_MEMBER",
                     display_name=outcome.display_name,
+                    increment_attempts=True,
+                )
+                decision = self._detector.record_lookup(phone_rec.phone, hit=True)
+                if decision.confirmed_no_account:
+                    self._store.bulk_update_status(self._job.id, decision.confirmed_no_account, "NO_ACCOUNT")
+
+            elif outcome.status == "UNKNOWN":
+                self._store.update_phone_status(
+                    self._job.id,
+                    phone_rec.phone,
+                    "UNKNOWN",
+                    note="Tài khoản không hiện tên và SĐT trên Tammi — đã bỏ qua",
                     increment_attempts=True,
                 )
                 decision = self._detector.record_lookup(phone_rec.phone, hit=True)

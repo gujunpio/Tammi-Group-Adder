@@ -22,6 +22,7 @@ VALID_STATUSES = frozenset(
         "RECHECK",
         "INVALID",
         "DUPLICATE",
+        "UNKNOWN",
         "ERROR",
         "UNVERIFIED",
     }

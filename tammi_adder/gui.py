@@ -259,8 +259,14 @@ class TammiAdderApp:
         self.var_canary = tk.StringVar(value=self.config.canary_phone)
         ttk.Entry(canary_row, textvariable=self.var_canary, width=18).pack(side="left", padx=(0, 8))
         ttk.Button(canary_row, text=strings_vi.BTN_TEST_CANARY, command=self._on_test_canary).pack(
-            side="left"
+            side="left", padx=(0, 10)
         )
+        ttk.Label(
+            canary_row,
+            text="Số chắc chắn có tài khoản Tammi, dùng để kiểm tra tìm kiếm có bị chặn ngầm không.",
+            foreground="#4b5563",
+            font=("Segoe UI", 8),
+        ).pack(side="left", fill="x", expand=True)
 
         # Collapsible Advanced section
         adv_toggle_row = ttk.Frame(self.tab_settings)
@@ -295,22 +301,88 @@ class TammiAdderApp:
         self.var_update_url = tk.StringVar(value=self.config.update_url)
 
         fields = [
-            ("Độ trễ giữa các lượt tìm (giây min / max):", self.var_lookup_min, self.var_lookup_max),
-            ("Độ trễ gõ từng phím (ms min / max):", self.var_type_min, self.var_type_max),
-            ("Thời gian chờ xác nhận không thấy (ms):", self.var_empty_ms, None),
-            ("Timeout mỗi lượt tìm (giây):", self.var_timeout_sec, None),
-            ("Số người chọn trước khi bấm Thêm:", self.var_batch_size, None),
-            ("Nghỉ giữa các lần Thêm (giây min / max):", self.var_rest_min, self.var_rest_max),
-            ("Cửa sổ đánh giá tỉ lệ tìm thấy (số lượt):", self.var_window_size, None),
-            ("Ngưỡng tỉ lệ tìm thấy tối thiểu (0..1):", self.var_min_hit_rate, None),
-            ("Số lượt không thấy liên tiếp kích hoạt kiểm tra:", self.var_miss_streak, None),
-            ("Thời gian nghỉ khi nghi giới hạn (phút):", self.var_cooldown_min, None),
-            ("Chu kỳ kiểm tra lại sau nghỉ (phút):", self.var_recovery_min, None),
-            ("Giới hạn lượt quét trong ngày:", self.var_daily_cap, None),
-            ("Hạn mức chủ động (số lượt / phút):", self.var_pq_max, self.var_pq_min),
+            (
+                "Độ trễ giữa các lượt tìm (giây min / max):",
+                self.var_lookup_min,
+                self.var_lookup_max,
+                "Nghỉ ngẫu nhiên giữa mỗi SĐT để tránh thao tác quá nhanh.",
+            ),
+            (
+                "Độ trễ gõ từng phím (ms min / max):",
+                self.var_type_min,
+                self.var_type_max,
+                "Tốc độ gõ từng chữ số như người thật vào ô tìm kiếm.",
+            ),
+            (
+                "Thời gian chờ xác nhận không thấy (ms):",
+                self.var_empty_ms,
+                None,
+                "Chờ ổn định sau khi hiện trống/ẩn để tránh đọc nhầm khi mạng chậm.",
+            ),
+            (
+                "Timeout mỗi lượt tìm (giây):",
+                self.var_timeout_sec,
+                None,
+                "Thời gian tối đa chờ phản hồi cho 1 SĐT (quá giờ sẽ thử lại 1 lần).",
+            ),
+            (
+                "Số người chọn trước khi bấm Thêm:",
+                self.var_batch_size,
+                None,
+                "Số người tick tối đa trong 1 đợt rồi tự bấm nút Thêm và mở lại hộp thoại.",
+            ),
+            (
+                "Nghỉ giữa các lần Thêm (giây min / max):",
+                self.var_rest_min,
+                self.var_rest_max,
+                "Thời gian nghỉ ngẫu nhiên sau khi bấm Thêm xong 1 đợt.",
+            ),
+            (
+                "Cửa sổ đánh giá tỉ lệ tìm thấy (số lượt):",
+                self.var_window_size,
+                None,
+                "Số lượt quét gần nhất dùng để tính tỉ lệ ra số (mặc định 30).",
+            ),
+            (
+                "Ngưỡng tỉ lệ tìm thấy tối thiểu (0..1):",
+                self.var_min_hit_rate,
+                None,
+                "Dưới mức này (0.10 = 10%) khi đủ cửa sổ sẽ gọi Canary kiểm tra.",
+            ),
+            (
+                "Số lượt không thấy liên tiếp kích hoạt kiểm tra:",
+                self.var_miss_streak,
+                None,
+                "Trượt liên tiếp từng này số sẽ gọi Canary kiểm tra bị chặn hay chưa.",
+            ),
+            (
+                "Thời gian nghỉ khi nghi giới hạn (phút):",
+                self.var_cooldown_min,
+                None,
+                "Thời gian tạm dừng chờ hồi phục nếu Canary xác nhận bị giới hạn.",
+            ),
+            (
+                "Chu kỳ kiểm tra lại sau nghỉ (phút):",
+                self.var_recovery_min,
+                None,
+                "Nếu hết nghỉ mà vẫn bị chặn, cứ mỗi X phút thử lại Canary 1 lần.",
+            ),
+            (
+                "Giới hạn lượt quét trong ngày:",
+                self.var_daily_cap,
+                None,
+                "Đạt mốc này trong ngày tool tự tạm dừng để bảo vệ tài khoản (0 = tắt).",
+            ),
+            (
+                "Hạn mức chủ động (số lượt / phút):",
+                self.var_pq_max,
+                self.var_pq_min,
+                "Tạm nghỉ chờ khi chạm X lượt trong Y phút (chỉ chạy khi tick bật bên dưới).",
+            ),
         ]
 
-        for r_idx, (label, v1, v2) in enumerate(fields):
+        self.adv_frame.columnconfigure(3, weight=1)
+        for r_idx, (label, v1, v2, note) in enumerate(fields):
             ttk.Label(self.adv_frame, text=label).grid(row=r_idx, column=0, sticky="w", pady=2)
             ttk.Entry(self.adv_frame, textvariable=v1, width=10).grid(
                 row=r_idx, column=1, sticky="w", padx=6, pady=2
@@ -319,18 +391,26 @@ class TammiAdderApp:
                 ttk.Entry(self.adv_frame, textvariable=v2, width=10).grid(
                     row=r_idx, column=2, sticky="w", padx=6, pady=2
                 )
+            ttk.Label(
+                self.adv_frame,
+                text=note,
+                foreground="#4b5563",
+                font=("Segoe UI", 8),
+                wraplength=430,
+                justify="left",
+            ).grid(row=r_idx, column=3, sticky="w", padx=(10, 0), pady=2)
 
         next_r = len(fields)
         ttk.Checkbutton(
             self.adv_frame,
             text="Tự động chạy tiếp sau thời gian nghỉ khi Canary hoạt động lại",
             variable=self.var_auto_resume,
-        ).grid(row=next_r, column=0, columnspan=3, sticky="w", pady=3)
+        ).grid(row=next_r, column=0, columnspan=4, sticky="w", pady=3)
         ttk.Checkbutton(
             self.adv_frame,
             text="Bật hạn mức chủ động (tạm nghỉ trước khi chạm giới hạn)",
             variable=self.var_pq_enabled,
-        ).grid(row=next_r + 1, column=0, columnspan=3, sticky="w", pady=3)
+        ).grid(row=next_r + 1, column=0, columnspan=4, sticky="w", pady=3)
 
         ttk.Label(self.adv_frame, text="URL kiểm tra cập nhật:").grid(
             row=next_r + 2, column=0, sticky="w", pady=3
@@ -338,6 +418,12 @@ class TammiAdderApp:
         ttk.Entry(self.adv_frame, textvariable=self.var_update_url, width=38).grid(
             row=next_r + 2, column=1, columnspan=2, sticky="w", padx=6, pady=3
         )
+        ttk.Label(
+            self.adv_frame,
+            text="Link tải bản mới (mở trình duyệt khi bấm Kiểm tra cập nhật).",
+            foreground="#4b5563",
+            font=("Segoe UI", 8),
+        ).grid(row=next_r + 2, column=3, sticky="w", padx=(10, 0), pady=3)
 
         # Save + Check update buttons
         actions = ttk.Frame(self.tab_settings)
@@ -619,17 +705,18 @@ class TammiAdderApp:
             added = c.get("ADDED", 0)
             already = c.get("ALREADY_MEMBER", 0)
             no_acc = c.get("NO_ACCOUNT", 0) + c.get("NO_ACCOUNT_UNCONFIRMED", 0)
+            unknown = c.get("UNKNOWN", 0)
             recheck = c.get("RECHECK", 0) + c.get("UNVERIFIED", 0)
             err = c.get("ERROR", 0)
             selected = c.get("SELECTED", 0)
             pending = c.get("PENDING", 0)
-            total_lookup = added + already + no_acc + recheck + err + selected + pending
-            processed = added + already + no_acc + err + selected
+            total_lookup = added + already + no_acc + unknown + recheck + err + selected + pending
+            processed = added + already + no_acc + unknown + err + selected
             self.lbl_stats_main.config(
                 text=(
                     f"Đã xử lý: {processed}/{total_lookup} | Đã thêm: {added} | "
                     f"Đã trong nhóm: {already} | Không có TK: {no_acc} | "
-                    f"Quét lại: {recheck} | Lỗi: {err}"
+                    f"Không xác định: {unknown} | Quét lại: {recheck} | Lỗi: {err}"
                 )
             )
             rate_str = f"{evt.rolling_hit_rate:.1%}" if evt.rolling_hit_rate is not None else "—"
