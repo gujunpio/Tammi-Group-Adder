@@ -1,0 +1,55 @@
+"""Filesystem paths under %LOCALAPPDATA%\\TammiAdder and single-instance lock."""
+
+from __future__ import annotations
+
+import os
+from pathlib import Path
+
+from tammi_adder import APP_NAME
+
+
+def get_app_data_dir(override: Path | str | None = None) -> Path:
+    """Return the root application data directory under %LOCALAPPDATA%\\TammiAdder."""
+    if override is not None:
+        base = Path(override)
+    elif env_dir := os.environ.get("TAMMI_ADDER_DATA_DIR"):
+        base = Path(env_dir)
+    else:
+        local_app_data = os.environ.get("LOCALAPPDATA")
+        if local_app_data:
+            base = Path(local_app_data) / APP_NAME
+        else:
+            base = Path.home() / "AppData" / "Local" / APP_NAME
+    base.mkdir(parents=True, exist_ok=True)
+    return base
+
+
+def get_profile_dir(base_dir: Path | str | None = None) -> Path:
+    """Return the dedicated Playwright browser profile directory."""
+    path = get_app_data_dir(base_dir) / "profile"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_logs_dir(base_dir: Path | str | None = None) -> Path:
+    """Return the directory for log files and UI failure artifacts."""
+    path = get_app_data_dir(base_dir) / "logs"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_db_dir(base_dir: Path | str | None = None) -> Path:
+    """Return the directory for per-job SQLite databases."""
+    path = get_app_data_dir(base_dir) / "db"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def get_settings_path(base_dir: Path | str | None = None) -> Path:
+    """Return the path to settings.json."""
+    return get_app_data_dir(base_dir) / "settings.json"
+
+
+def get_lock_path(base_dir: Path | str | None = None) -> Path:
+    """Return the path to the single-instance lock file."""
+    return get_app_data_dir(base_dir) / "tammi_adder.lock"

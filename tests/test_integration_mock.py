@@ -1,0 +1,353 @@
+"""Integration tests running TammiPageDriver and WorkerThread against tests/mock_tammi/."""
+
+from __future__ import annotations
+
+import queue
+import time
+from pathlib import Path
+from urllib.parse import urlencode
+
+from playwright.sync_api import sync_playwright
+
+from tammi_adder.config import AppConfig
+from tammi_adder.events import (
+    CmdConfirmGroup,
+    CmdLaunchBrowser,
+    CmdLoadJob,
+    CmdPause,
+    CmdResume,
+    CmdShutdown,
+    CmdStart,
+    EvtBanner,
+    EvtGroupConfirmed,
+    EvtLoginStatus,
+    EvtStateChanged,
+    EvtStatsUpdated,
+)
+from tammi_adder.phones import ProcessedPhoneEntry
+from tammi_adder.tammi_page import TammiPageDriver
+from tammi_adder.worker import WorkerThread
+
+MOCK_HTML = (Path(__file__).resolve().parent / "mock_tammi" / "index.html").resolve()
+
+
+def _mock_url(**query: object) -> str:
+    base = MOCK_HTML.as_uri()
+    if not query:
+        return base
+    return f"{base}?{urlencode(query)}"
+
+
+def _wait_for_event(evt_q: queue.Queue, predicate, timeout: float = 20.0):
+    deadline = time.monotonic() + timeout
+    seen = []
+    while time.monotonic() < deadline:
+        try:
+            evt = evt_q.get(timeout=0.1)
+        except queue.Empty:
+            continue
+        seen.append(evt)
+        if predicate(evt):
+            return evt, seen
+    raise AssertionError(f"Timed out waiting for event; seen={seen[-10:]}")
+
+
+def test_page_driver_lookup_delay_tick_and_commit(tmp_path):
+    url = _mock_url(delayMin=200, delayMax=900)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(tmp_path / "prof"),
+            channel="chrome",
+            headless=True,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded")
+            driver = TammiPageDriver(page, tmp_path / "logs")
+
+            assert driver.is_logged_in() is True
+            info = driver.read_group_info()
+            assert info.member_count == 599
+
+            driver.open_modal()
+
+            # 1. Tickable account under delayed results
+            r1 = driver.lookup("0375176768", typing_delay_ms=(5, 10), empty_confirm_ms=500, timeout_sec=5.0)
+            assert r1.status == "TICKABLE"
+            assert r1.display_name == "ĐỖ THANH NGÂN"
+            assert driver.tick_current("0375176768") == 1
+
+            # 2. Already member -> never tickable
+            r2 = driver.lookup("0977374629", typing_delay_ms=(5, 10), empty_confirm_ms=500, timeout_sec=5.0)
+            assert r2.status == "ALREADY_MEMBER"
+
+            # 3. Non-existent number -> EMPTY
+            r3 = driver.lookup("0900000001", typing_delay_ms=(5, 10), empty_confirm_ms=500, timeout_sec=5.0)
+            assert r3.status == "EMPTY"
+
+            # 4. Second tickable account; selection must persist across searches
+            r4 = driver.lookup("0336689440", typing_delay_ms=(5, 10), empty_confirm_ms=500, timeout_sec=5.0)
+            assert r4.status == "TICKABLE"
+            assert driver.tick_current("0336689440") == 2
+
+            verified, before, after = driver.commit_batch(2)
+            assert verified is True
+            assert before == 599
+            assert after == 601
+        finally:
+            ctx.close()
+
+
+def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
+    # Enough non-existent numbers to trigger miss_streak=3 -> canary passes -> amber notice, no pause.
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=50, delayMax=120),
+        lookup_delay_sec=(0.05, 0.08),
+        typing_delay_ms=(5, 10),
+        empty_confirm_ms=250,
+        lookup_timeout_sec=4.0,
+        add_batch_size=2,
+        batch_rest_sec=(0.05, 0.08),
+        window_size=10,
+        min_hit_rate=0.10,
+        miss_streak_trigger=3,
+        canary_phone="0977374629",
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    worker = WorkerThread(
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data", headless=True, canary_retry_delay_sec=0.1
+    )
+    worker.start()
+
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        evt, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
+        assert evt.logged_in is True
+
+        cmd_q.put(CmdConfirmGroup())
+        grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+        assert grp.ok is True
+
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0900000001", "0900000001", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0900000002", "0900000002", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 4, "3", "0900000003", "0900000003", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 5, "4", "0375176768", "0375176768", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 6, "5", "0972367118", "0972367118", "", "PENDING"),  # already member
+        ]
+        results_xlsx = tmp_path / "results.xlsx"
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=tmp_path / "in.xlsx",
+                sheet="S1",
+                start_row=2,
+                group_name=grp.group_name,
+                entries=entries,
+                results_path=results_xlsx,
+            )
+        )
+        cmd_q.put(CmdStart())
+
+        _, seen = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=30.0
+        )
+        banners = [e for e in seen if isinstance(e, EvtBanner) and e.level == "amber"]
+        assert banners, "Expected amber low-hit-rate banner when canary passed"
+
+        stats_evts = [e for e in seen if isinstance(e, EvtStatsUpdated)]
+        final_counts = stats_evts[-1].counts
+        assert final_counts.get("ADDED") == 1
+        assert final_counts.get("ALREADY_MEMBER") == 1
+        assert final_counts.get("NO_ACCOUNT") == 3
+        assert results_xlsx.exists()
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+
+
+def test_worker_throttle_recovery_and_verify_mismatch(tmp_path):
+    # Initial canary = search 1, phone 1 = search 2; throttleAfter=2 activates on search 3.
+    # Then 3 consecutive misses trigger miss_streak_trigger=3 -> canary fails -> PAUSED_THROTTLED.
+    # Throttle lasts 6000ms in mock; cooldown_minutes=0 (clamped to 1s) + retry recovers -> RECHECKs succeed!
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=40, delayMax=60, throttleAfter=2, throttleDurationMs=6000),
+        lookup_delay_sec=(0.05, 0.08),
+        typing_delay_ms=(5, 10),
+        empty_confirm_ms=200,
+        lookup_timeout_sec=4.0,
+        add_batch_size=5,
+        batch_rest_sec=(0.05, 0.08),
+        window_size=10,
+        min_hit_rate=0.10,
+        miss_streak_trigger=3,
+        cooldown_minutes=0,  # wait_seconds clamps to 1s
+        recovery_check_minutes=0,
+        auto_resume=True,
+        canary_phone="0977374629",
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    worker = WorkerThread(
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data2", headless=True, canary_retry_delay_sec=0.1
+    )
+    worker.start()
+
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
+        cmd_q.put(CmdConfirmGroup())
+        grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0375176768", "0375176768", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0336689440", "0336689440", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 4, "3", "0386075827", "0386075827", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 5, "4", "0975059413", "0975059413", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 6, "5", "0986038922", "0986038922", "", "PENDING"),
+        ]
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=tmp_path / "in2.xlsx",
+                sheet="S1",
+                start_row=2,
+                group_name=grp.group_name,
+                entries=entries,
+                results_path=tmp_path / "results2.xlsx",
+            )
+        )
+        cmd_q.put(CmdStart())
+
+        _, seen = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=35.0
+        )
+        states = [e.state for e in seen if isinstance(e, EvtStateChanged)]
+        assert "PAUSED_THROTTLED" in states
+        stats_evts = [e for e in seen if isinstance(e, EvtStatsUpdated)]
+        assert stats_evts[-1].counts.get("ADDED") == 5
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+
+
+def test_worker_verify_mismatch_pauses_error_and_saves_artifacts(tmp_path):
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=20, delayMax=40, verifyMismatch=1),
+        lookup_delay_sec=(0.02, 0.05),
+        typing_delay_ms=(5, 10),
+        empty_confirm_ms=200,
+        lookup_timeout_sec=4.0,
+        add_batch_size=1,
+        batch_rest_sec=(0.02, 0.05),
+        canary_phone="0977374629",
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    data_dir = tmp_path / "data3"
+    worker = WorkerThread(
+        cmd_q, evt_q, cfg, data_dir=data_dir, headless=True, canary_retry_delay_sec=0.1
+    )
+    worker.start()
+
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
+        cmd_q.put(CmdConfirmGroup())
+        grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0375176768", "0375176768", "", "PENDING"),
+        ]
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=tmp_path / "in3.xlsx",
+                sheet="S1",
+                start_row=2,
+                group_name=grp.group_name,
+                entries=entries,
+                results_path=tmp_path / "results3.xlsx",
+            )
+        )
+        cmd_q.put(CmdStart())
+
+        _, seen = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "PAUSED_ERROR", timeout=25.0
+        )
+        stats_evts = [e for e in seen if isinstance(e, EvtStatsUpdated)]
+        assert stats_evts[-1].counts.get("UNVERIFIED") == 1
+        assert stats_evts[-1].counts.get("ADDED", 0) == 0
+
+        logs_dir = data_dir / "logs"
+        assert list(logs_dir.glob("err_commit_verify_mismatch_*.png"))
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+
+
+def test_worker_pause_and_resume_preserves_consistency(tmp_path):
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=50, delayMax=100),
+        lookup_delay_sec=(0.25, 0.30),
+        typing_delay_ms=(5, 10),
+        empty_confirm_ms=200,
+        lookup_timeout_sec=4.0,
+        add_batch_size=5,
+        batch_rest_sec=(0.05, 0.08),
+        canary_phone="0977374629",
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    worker = WorkerThread(
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data4", headless=True, canary_retry_delay_sec=0.1
+    )
+    worker.start()
+
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
+        cmd_q.put(CmdConfirmGroup())
+        grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0375176768", "0375176768", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0336689440", "0336689440", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 4, "3", "0386075827", "0386075827", "", "PENDING"),
+        ]
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=tmp_path / "in4.xlsx",
+                sheet="S1",
+                start_row=2,
+                group_name=grp.group_name,
+                entries=entries,
+                results_path=tmp_path / "results4.xlsx",
+            )
+        )
+        cmd_q.put(CmdStart())
+        # Wait until RUNNING, then wait for at least 1 stats update before pausing
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "RUNNING")
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtStatsUpdated) and sum(e.counts.values()) > 0)
+        cmd_q.put(CmdPause())
+
+        _, paused_seen = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "PAUSED_USER", timeout=15.0
+        )
+        paused_stats = [e for e in paused_seen if isinstance(e, EvtStatsUpdated)]
+        # On cooperative pause, any SELECTED item was committed cleanly (never left SELECTED)
+        if paused_stats:
+            assert paused_stats[-1].counts.get("SELECTED", 0) == 0
+
+        cmd_q.put(CmdResume())
+        _, done_seen = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=20.0
+        )
+        done_stats = [e for e in done_seen if isinstance(e, EvtStatsUpdated)]
+        assert done_stats[-1].counts.get("ADDED") == 3
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+

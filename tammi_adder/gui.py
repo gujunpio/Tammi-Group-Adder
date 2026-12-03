@@ -1,0 +1,706 @@
+"""Tkinter GUI for Tammi Group Adder (runs strictly on the main thread)."""
+
+from __future__ import annotations
+
+import os
+import queue
+import tkinter as tk
+import webbrowser
+from pathlib import Path
+from tkinter import filedialog, messagebox, scrolledtext, ttk
+from typing import Any
+
+from tammi_adder import APP_VERSION, strings_vi
+from tammi_adder.config import AppConfig, PRESETS, apply_preset, save_config
+from tammi_adder.events import (
+    CmdCheckLogin,
+    CmdConfirmGroup,
+    CmdLaunchBrowser,
+    CmdLoadJob,
+    CmdPause,
+    CmdResume,
+    CmdRetryThrottle,
+    CmdShutdown,
+    CmdStart,
+    CmdStop,
+    CmdTestCanary,
+    CmdUpdateConfig,
+    EvtBanner,
+    EvtCanaryResult,
+    EvtError,
+    EvtGroupConfirmed,
+    EvtLogLine,
+    EvtLoginStatus,
+    EvtStateChanged,
+    EvtStatsUpdated,
+)
+from tammi_adder.excel_io import (
+    SheetInspection,
+    default_results_path,
+    inspect_sheet,
+    list_sheets,
+    read_sheet_rows,
+)
+from tammi_adder.paths import get_logs_dir
+from tammi_adder.phones import PhoneBatchSummary, prepare_phone_entries
+
+
+class TammiAdderApp:
+    """Main Tkinter window communicating with WorkerThread over two queues."""
+
+    def __init__(
+        self,
+        root: tk.Tk,
+        cmd_queue: queue.Queue[Any],
+        evt_queue: queue.Queue[Any],
+        config: AppConfig,
+        initial_logs: list[str] | None = None,
+    ) -> None:
+        self.root = root
+        self.cmd_queue = cmd_queue
+        self.evt_queue = evt_queue
+        self.config = config
+
+        self.root.title(f"{strings_vi.WINDOW_TITLE} v{APP_VERSION}")
+        self.root.geometry("980x760")
+        self.root.minsize(860, 680)
+
+        self.worker_state = "IDLE"
+        self.logged_in = False
+        self.confirmed_group_name = ""
+        self.confirmed_member_count: int | None = None
+
+        self.excel_path: Path | None = None
+        self.current_inspection: SheetInspection | None = None
+        self.current_summary: PhoneBatchSummary | None = None
+        self.results_path: Path | None = None
+        self._canary_failed_at_start = False
+
+        self._build_ui()
+        if initial_logs:
+            for line in initial_logs:
+                self._append_log_line(line)
+
+        self.root.protocol("WM_DELETE_WINDOW", self._on_close)
+        self.root.after(100, self._poll_events)
+
+    # --- UI construction ---
+
+    def _build_ui(self) -> None:
+        # Warning banner at the very top (hidden by default)
+        self.banner_frame = tk.Frame(self.root, padx=12, pady=8)
+        self.banner_label = tk.Label(
+            self.banner_frame, text="", anchor="w", justify="left", font=("Segoe UI", 10, "bold")
+        )
+        self.banner_label.pack(side="left", fill="x", expand=True)
+        self.banner_action_btn = ttk.Button(
+            self.banner_frame, text=strings_vi.BTN_RETRY_NOW, command=self._on_banner_action
+        )
+        self._banner_action_mode = "retry"
+
+        self.notebook = ttk.Notebook(self.root)
+        self.notebook.pack(fill="both", expand=True, padx=8, pady=8)
+
+        self.tab_main = ttk.Frame(self.notebook, padding=8)
+        self.tab_settings = ttk.Frame(self.notebook, padding=8)
+        self.notebook.add(self.tab_main, text=strings_vi.TAB_MAIN)
+        self.notebook.add(self.tab_settings, text=strings_vi.TAB_SETTINGS)
+
+        self._build_main_tab()
+        self._build_settings_tab()
+        self._refresh_button_states()
+
+    def _build_main_tab(self) -> None:
+        # Step 1: Browser & Login
+        step1 = ttk.LabelFrame(self.tab_main, text=strings_vi.STEP1_TITLE, padding=8)
+        step1.pack(fill="x", pady=(0, 6))
+
+        ttk.Button(step1, text=strings_vi.STEP1_BTN_OPEN, command=self._on_open_browser).pack(
+            side="left", padx=(0, 6)
+        )
+        ttk.Button(step1, text="Kiểm tra đăng nhập", command=self._on_check_login).pack(
+            side="left", padx=(0, 12)
+        )
+        self.lbl_login_status = ttk.Label(
+            step1, text=strings_vi.LOGIN_NOT_LOGGED_IN, foreground="#b45309", font=("Segoe UI", 9, "bold")
+        )
+        self.lbl_login_status.pack(side="left")
+
+        # Step 2: Excel selection
+        step2 = ttk.LabelFrame(self.tab_main, text=strings_vi.STEP2_TITLE, padding=8)
+        step2.pack(fill="x", pady=(0, 6))
+
+        row2a = ttk.Frame(step2)
+        row2a.pack(fill="x", pady=(0, 4))
+        ttk.Button(row2a, text=strings_vi.STEP2_BTN_BROWSE, command=self._on_browse_excel).pack(
+            side="left", padx=(0, 8)
+        )
+        self.lbl_excel_path = ttk.Label(row2a, text="Chưa chọn file", foreground="#555")
+        self.lbl_excel_path.pack(side="left", fill="x", expand=True)
+
+        row2b = ttk.Frame(step2)
+        row2b.pack(fill="x", pady=(0, 4))
+        ttk.Label(row2b, text=strings_vi.STEP2_SHEET_LABEL).pack(side="left")
+        self.var_sheet = tk.StringVar()
+        self.cmb_sheet = ttk.Combobox(row2b, textvariable=self.var_sheet, state="readonly", width=22)
+        self.cmb_sheet.pack(side="left", padx=(4, 12))
+        self.cmb_sheet.bind("<<ComboboxSelected>>", lambda _e: self._inspect_selected_sheet())
+
+        ttk.Label(row2b, text=strings_vi.STEP2_PHONE_COL_LABEL).pack(side="left")
+        self.var_phone_col = tk.StringVar()
+        self.cmb_phone_col = ttk.Combobox(
+            row2b, textvariable=self.var_phone_col, state="readonly", width=20
+        )
+        self.cmb_phone_col.pack(side="left", padx=(4, 12))
+        self.cmb_phone_col.bind("<<ComboboxSelected>>", lambda _e: self._prepare_job_from_sheet())
+
+        ttk.Label(row2b, text=strings_vi.STEP2_START_ROW_LABEL).pack(side="left")
+        self.var_start_row = tk.IntVar(value=2)
+        self.spn_start_row = ttk.Spinbox(
+            row2b, from_=1, to=999999, textvariable=self.var_start_row, width=8
+        )
+        self.spn_start_row.pack(side="left", padx=(4, 6))
+        ttk.Button(row2b, text="Áp dụng dòng", command=self._prepare_job_from_sheet).pack(side="left")
+
+        self.lbl_excel_summary = ttk.Label(step2, text="", foreground="#1f2937")
+        self.lbl_excel_summary.pack(fill="x")
+
+        # Step 3: Confirm group
+        step3 = ttk.LabelFrame(self.tab_main, text=strings_vi.STEP3_TITLE, padding=8)
+        step3.pack(fill="x", pady=(0, 6))
+
+        ttk.Button(step3, text=strings_vi.STEP3_BTN_CONFIRM, command=self._on_confirm_group).pack(
+            side="left", padx=(0, 12)
+        )
+        self.lbl_group_info = ttk.Label(
+            step3, text=strings_vi.STEP3_GROUP_NONE, font=("Segoe UI", 9, "bold")
+        )
+        self.lbl_group_info.pack(side="left")
+
+        # Controls bar
+        ctrl = ttk.Frame(self.tab_main)
+        ctrl.pack(fill="x", pady=(0, 6))
+
+        self.btn_start = ttk.Button(ctrl, text=strings_vi.BTN_START, command=self._on_start)
+        self.btn_start.pack(side="left", padx=(0, 6))
+        self.btn_pause = ttk.Button(ctrl, text=strings_vi.BTN_PAUSE, command=self._on_pause)
+        self.btn_pause.pack(side="left", padx=(0, 6))
+        self.btn_resume = ttk.Button(ctrl, text=strings_vi.BTN_RESUME, command=self._on_resume)
+        self.btn_resume.pack(side="left", padx=(0, 6))
+        self.btn_stop = ttk.Button(ctrl, text=strings_vi.BTN_STOP, command=self._on_stop)
+        self.btn_stop.pack(side="left", padx=(0, 16))
+
+        self.lbl_state = ttk.Label(
+            ctrl,
+            text=f"Trạng thái: {strings_vi.STATE_LABELS['IDLE']}",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.lbl_state.pack(side="left")
+
+        # Dashboard metrics
+        dash = ttk.LabelFrame(self.tab_main, text="Tiến độ & Thống kê", padding=8)
+        dash.pack(fill="x", pady=(0, 6))
+
+        self.lbl_stats_main = ttk.Label(
+            dash,
+            text="Đã xử lý: 0/0 | Đã thêm: 0 | Đã trong nhóm: 0 | Không có TK: 0 | Quét lại: 0 | Lỗi: 0",
+        )
+        self.lbl_stats_main.pack(fill="x")
+
+        self.lbl_stats_rate = ttk.Label(
+            dash,
+            text="Tỉ lệ tìm thấy gần nhất: — | Lượt từ lần giới hạn trước: 0",
+        )
+        self.lbl_stats_rate.pack(fill="x", pady=(2, 4))
+
+        self.lbl_blocks = ttk.Label(dash, text="Theo lô 50 số: —", wraplength=900, justify="left")
+        self.lbl_blocks.pack(fill="x")
+
+        # Logs & output buttons
+        log_frame = ttk.LabelFrame(self.tab_main, text="Nhật ký hoạt động (100 dòng gần nhất)", padding=6)
+        log_frame.pack(fill="both", expand=True)
+
+        self.txt_logs = scrolledtext.ScrolledText(
+            log_frame, height=11, state="disabled", font=("Consolas", 9)
+        )
+        self.txt_logs.pack(fill="both", expand=True, pady=(0, 6))
+
+        footer_btns = ttk.Frame(log_frame)
+        footer_btns.pack(fill="x")
+        self.btn_open_results = ttk.Button(
+            footer_btns, text=strings_vi.BTN_OPEN_RESULTS, command=self._on_open_results
+        )
+        self.btn_open_results.pack(side="left", padx=(0, 8))
+        ttk.Button(footer_btns, text=strings_vi.BTN_OPEN_LOGS, command=self._on_open_logs).pack(
+            side="left"
+        )
+
+    def _build_settings_tab(self) -> None:
+        # Presets + Canary
+        top_box = ttk.LabelFrame(self.tab_settings, text="Chế độ tốc độ & Số mẫu (Canary)", padding=10)
+        top_box.pack(fill="x", pady=(0, 8))
+
+        preset_row = ttk.Frame(top_box)
+        preset_row.pack(fill="x", pady=(0, 8))
+        ttk.Label(preset_row, text="Cấu hình nhanh:").pack(side="left", padx=(0, 8))
+        self.var_preset = tk.StringVar(value=self.config.preset)
+        for key, label in strings_vi.PRESET_LABELS.items():
+            ttk.Radiobutton(
+                preset_row,
+                text=label,
+                value=key,
+                variable=self.var_preset,
+                command=lambda k=key: self._on_select_preset(k),
+            ).pack(side="left", padx=(0, 12))
+
+        canary_row = ttk.Frame(top_box)
+        canary_row.pack(fill="x")
+        ttk.Label(canary_row, text="Số mẫu (Canary):").pack(side="left", padx=(0, 6))
+        self.var_canary = tk.StringVar(value=self.config.canary_phone)
+        ttk.Entry(canary_row, textvariable=self.var_canary, width=18).pack(side="left", padx=(0, 8))
+        ttk.Button(canary_row, text=strings_vi.BTN_TEST_CANARY, command=self._on_test_canary).pack(
+            side="left"
+        )
+
+        # Collapsible Advanced section
+        adv_toggle_row = ttk.Frame(self.tab_settings)
+        adv_toggle_row.pack(fill="x", pady=(0, 4))
+        self._adv_visible = False
+        self.btn_toggle_adv = ttk.Button(
+            adv_toggle_row, text="▶ Cài đặt nâng cao", command=self._toggle_advanced
+        )
+        self.btn_toggle_adv.pack(side="left")
+
+        self.adv_frame = ttk.LabelFrame(self.tab_settings, text="Thông số chi tiết", padding=10)
+
+        self.var_lookup_min = tk.DoubleVar(value=self.config.lookup_delay_sec[0])
+        self.var_lookup_max = tk.DoubleVar(value=self.config.lookup_delay_sec[1])
+        self.var_type_min = tk.IntVar(value=self.config.typing_delay_ms[0])
+        self.var_type_max = tk.IntVar(value=self.config.typing_delay_ms[1])
+        self.var_empty_ms = tk.IntVar(value=self.config.empty_confirm_ms)
+        self.var_timeout_sec = tk.DoubleVar(value=self.config.lookup_timeout_sec)
+        self.var_batch_size = tk.IntVar(value=self.config.add_batch_size)
+        self.var_rest_min = tk.DoubleVar(value=self.config.batch_rest_sec[0])
+        self.var_rest_max = tk.DoubleVar(value=self.config.batch_rest_sec[1])
+        self.var_window_size = tk.IntVar(value=self.config.window_size)
+        self.var_min_hit_rate = tk.DoubleVar(value=self.config.min_hit_rate)
+        self.var_miss_streak = tk.IntVar(value=self.config.miss_streak_trigger)
+        self.var_cooldown_min = tk.IntVar(value=self.config.cooldown_minutes)
+        self.var_recovery_min = tk.IntVar(value=self.config.recovery_check_minutes)
+        self.var_auto_resume = tk.BooleanVar(value=self.config.auto_resume)
+        self.var_pq_enabled = tk.BooleanVar(value=self.config.proactive_quota.enabled)
+        self.var_pq_max = tk.IntVar(value=self.config.proactive_quota.max_lookups)
+        self.var_pq_min = tk.IntVar(value=self.config.proactive_quota.per_minutes)
+        self.var_daily_cap = tk.IntVar(value=self.config.daily_cap_lookups)
+        self.var_update_url = tk.StringVar(value=self.config.update_url)
+
+        fields = [
+            ("Độ trễ giữa các lượt tìm (giây min / max):", self.var_lookup_min, self.var_lookup_max),
+            ("Độ trễ gõ từng phím (ms min / max):", self.var_type_min, self.var_type_max),
+            ("Thời gian chờ xác nhận không thấy (ms):", self.var_empty_ms, None),
+            ("Timeout mỗi lượt tìm (giây):", self.var_timeout_sec, None),
+            ("Số người chọn trước khi bấm Thêm:", self.var_batch_size, None),
+            ("Nghỉ giữa các lần Thêm (giây min / max):", self.var_rest_min, self.var_rest_max),
+            ("Cửa sổ đánh giá tỉ lệ tìm thấy (số lượt):", self.var_window_size, None),
+            ("Ngưỡng tỉ lệ tìm thấy tối thiểu (0..1):", self.var_min_hit_rate, None),
+            ("Số lượt không thấy liên tiếp kích hoạt kiểm tra:", self.var_miss_streak, None),
+            ("Thời gian nghỉ khi nghi giới hạn (phút):", self.var_cooldown_min, None),
+            ("Chu kỳ kiểm tra lại sau nghỉ (phút):", self.var_recovery_min, None),
+            ("Giới hạn lượt quét trong ngày:", self.var_daily_cap, None),
+            ("Hạn mức chủ động (số lượt / phút):", self.var_pq_max, self.var_pq_min),
+        ]
+
+        for r_idx, (label, v1, v2) in enumerate(fields):
+            ttk.Label(self.adv_frame, text=label).grid(row=r_idx, column=0, sticky="w", pady=2)
+            ttk.Entry(self.adv_frame, textvariable=v1, width=10).grid(
+                row=r_idx, column=1, sticky="w", padx=6, pady=2
+            )
+            if v2 is not None:
+                ttk.Entry(self.adv_frame, textvariable=v2, width=10).grid(
+                    row=r_idx, column=2, sticky="w", padx=6, pady=2
+                )
+
+        next_r = len(fields)
+        ttk.Checkbutton(
+            self.adv_frame,
+            text="Tự động chạy tiếp sau thời gian nghỉ khi Canary hoạt động lại",
+            variable=self.var_auto_resume,
+        ).grid(row=next_r, column=0, columnspan=3, sticky="w", pady=3)
+        ttk.Checkbutton(
+            self.adv_frame,
+            text="Bật hạn mức chủ động (tạm nghỉ trước khi chạm giới hạn)",
+            variable=self.var_pq_enabled,
+        ).grid(row=next_r + 1, column=0, columnspan=3, sticky="w", pady=3)
+
+        ttk.Label(self.adv_frame, text="URL kiểm tra cập nhật:").grid(
+            row=next_r + 2, column=0, sticky="w", pady=3
+        )
+        ttk.Entry(self.adv_frame, textvariable=self.var_update_url, width=38).grid(
+            row=next_r + 2, column=1, columnspan=2, sticky="w", padx=6, pady=3
+        )
+
+        # Save + Check update buttons
+        actions = ttk.Frame(self.tab_settings)
+        actions.pack(fill="x", pady=10)
+        ttk.Button(actions, text=strings_vi.BTN_SAVE_SETTINGS, command=self._on_save_settings).pack(
+            side="left", padx=(0, 10)
+        )
+        ttk.Button(actions, text=strings_vi.BTN_CHECK_UPDATE, command=self._on_check_update).pack(
+            side="left"
+        )
+
+    # --- Actions ---
+
+    def _on_open_browser(self) -> None:
+        self.cmd_queue.put(CmdLaunchBrowser())
+
+    def _on_check_login(self) -> None:
+        self.cmd_queue.put(CmdCheckLogin())
+
+    def _on_browse_excel(self) -> None:
+        chosen = filedialog.askopenfilename(
+            title="Chọn file Excel danh sách SĐT",
+            filetypes=[("Excel files", "*.xlsx"), ("All files", "*.*")],
+        )
+        if not chosen:
+            return
+        self.excel_path = Path(chosen)
+        self.lbl_excel_path.config(text=str(self.excel_path))
+        try:
+            sheets = list_sheets(self.excel_path)
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Lỗi đọc file Excel", f"Không thể mở file:\n{exc}")
+            return
+        self.cmb_sheet["values"] = sheets
+        if sheets:
+            self.var_sheet.set(sheets[0])
+            self._inspect_selected_sheet()
+
+    def _inspect_selected_sheet(self) -> None:
+        if not self.excel_path or not self.var_sheet.get():
+            return
+        try:
+            ins = inspect_sheet(self.excel_path, self.var_sheet.get())
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Lỗi đọc sheet", f"Không thể phân tích sheet:\n{exc}")
+            return
+
+        self.current_inspection = ins
+        col_options = [f"{idx + 1}: {name or '(trống)'}" for idx, name in enumerate(ins.headers)]
+        self.cmb_phone_col["values"] = col_options
+        if ins.phone_col_idx is not None and ins.phone_col_idx < len(col_options):
+            self.var_phone_col.set(col_options[ins.phone_col_idx])
+        elif col_options:
+            self.var_phone_col.set(col_options[0])
+
+        self.var_start_row.set(ins.suggested_start_row)
+        self._prepare_job_from_sheet()
+
+    def _selected_phone_col_index(self) -> int | None:
+        val = self.var_phone_col.get()
+        if not val or ":" not in val:
+            return self.current_inspection.phone_col_idx if self.current_inspection else None
+        try:
+            return int(val.split(":", 1)[0]) - 1
+        except ValueError:
+            return None
+
+    def _prepare_job_from_sheet(self) -> None:
+        if not self.excel_path or not self.current_inspection:
+            return
+        col_idx = self._selected_phone_col_index()
+        if col_idx is None:
+            return
+        try:
+            start_row = max(self.current_inspection.first_data_row, int(self.var_start_row.get()))
+        except (ValueError, tk.TclError):
+            start_row = self.current_inspection.suggested_start_row
+            self.var_start_row.set(start_row)
+
+        try:
+            rows = read_sheet_rows(
+                self.excel_path,
+                self.current_inspection.sheet_name,
+                self.current_inspection,
+                phone_col_idx=col_idx,
+            )
+        except Exception as exc:  # noqa: BLE001
+            messagebox.showerror("Lỗi đọc dữ liệu", str(exc))
+            return
+
+        summary = prepare_phone_entries(rows, start_row=start_row)
+        self.current_summary = summary
+        self.results_path = default_results_path(self.excel_path, self.current_inspection.sheet_name)
+
+        self.lbl_excel_summary.config(
+            text=(
+                f"Tổng dòng từ dòng {start_row}: {summary.total_rows} | "
+                f"Hợp lệ duy nhất: {summary.valid_unique} | "
+                f"Không hợp lệ: {summary.invalid} | "
+                f"Trùng: {summary.duplicates} | "
+                f"Ô tách nhiều số: {summary.multi_cell_splits}"
+            )
+        )
+        self.cmd_queue.put(
+            CmdLoadJob(
+                input_path=self.excel_path,
+                sheet=self.current_inspection.sheet_name,
+                start_row=start_row,
+                group_name=self.confirmed_group_name,
+                entries=summary.entries,
+                results_path=self.results_path,
+            )
+        )
+        self._refresh_button_states()
+
+    def _on_confirm_group(self) -> None:
+        self.cmd_queue.put(CmdConfirmGroup())
+
+    def _on_start(self) -> None:
+        if self._canary_failed_at_start:
+            proceed = messagebox.askyesno(
+                "Xác nhận tiếp tục",
+                "Số mẫu (Canary) vừa kiểm tra thất bại. Bạn có chắc chắn muốn bỏ qua kiểm tra Canary đầu vào và tiếp tục chạy?",
+            )
+            if not proceed:
+                return
+            self._canary_failed_at_start = False
+            self.cmd_queue.put(CmdStart(skip_initial_canary=True))
+            return
+        self.cmd_queue.put(CmdStart(skip_initial_canary=False))
+
+    def _on_pause(self) -> None:
+        self.cmd_queue.put(CmdPause())
+
+    def _on_resume(self) -> None:
+        self.cmd_queue.put(CmdResume())
+
+    def _on_stop(self) -> None:
+        self.cmd_queue.put(CmdStop())
+
+    def _on_banner_action(self) -> None:
+        if self._banner_action_mode == "retry":
+            self.cmd_queue.put(CmdRetryThrottle())
+        elif self._banner_action_mode == "confirm_canary":
+            self._canary_failed_at_start = False
+            self._show_banner("none", "")
+            self.cmd_queue.put(CmdStart(skip_initial_canary=True))
+
+    def _on_test_canary(self) -> None:
+        phone = self.var_canary.get().strip()
+        if not phone:
+            messagebox.showwarning("Thiếu số mẫu", "Vui lòng nhập số điện thoại Canary.")
+            return
+        self.cmd_queue.put(CmdTestCanary(canary_phone=phone))
+
+    def _on_select_preset(self, preset_key: str) -> None:
+        values = PRESETS[preset_key]
+        self.var_lookup_min.set(values["lookup_delay_sec"][0])
+        self.var_lookup_max.set(values["lookup_delay_sec"][1])
+        self.var_batch_size.set(values["add_batch_size"])
+        self.var_rest_min.set(values["batch_rest_sec"][0])
+        self.var_rest_max.set(values["batch_rest_sec"][1])
+        self.var_daily_cap.set(values["daily_cap_lookups"])
+        apply_preset(self.config, preset_key)
+
+    def _toggle_advanced(self) -> None:
+        self._adv_visible = not self._adv_visible
+        if self._adv_visible:
+            self.btn_toggle_adv.config(text="▼ Cài đặt nâng cao")
+            self.adv_frame.pack(fill="x", pady=4)
+        else:
+            self.btn_toggle_adv.config(text="▶ Cài đặt nâng cao")
+            self.adv_frame.pack_forget()
+
+    def _on_save_settings(self) -> None:
+        try:
+            self.config.preset = self.var_preset.get()
+            self.config.canary_phone = self.var_canary.get().strip()
+            self.config.lookup_delay_sec = (float(self.var_lookup_min.get()), float(self.var_lookup_max.get()))
+            self.config.typing_delay_ms = (int(self.var_type_min.get()), int(self.var_type_max.get()))
+            self.config.empty_confirm_ms = int(self.var_empty_ms.get())
+            self.config.lookup_timeout_sec = float(self.var_timeout_sec.get())
+            self.config.add_batch_size = int(self.var_batch_size.get())
+            self.config.batch_rest_sec = (float(self.var_rest_min.get()), float(self.var_rest_max.get()))
+            self.config.window_size = int(self.var_window_size.get())
+            self.config.min_hit_rate = float(self.var_min_hit_rate.get())
+            self.config.miss_streak_trigger = int(self.var_miss_streak.get())
+            self.config.cooldown_minutes = int(self.var_cooldown_min.get())
+            self.config.recovery_check_minutes = int(self.var_recovery_min.get())
+            self.config.auto_resume = bool(self.var_auto_resume.get())
+            self.config.proactive_quota.enabled = bool(self.var_pq_enabled.get())
+            self.config.proactive_quota.max_lookups = int(self.var_pq_max.get())
+            self.config.proactive_quota.per_minutes = int(self.var_pq_min.get())
+            self.config.daily_cap_lookups = int(self.var_daily_cap.get())
+            self.config.update_url = self.var_update_url.get().strip()
+        except (ValueError, tk.TclError) as exc:
+            messagebox.showerror("Giá trị không hợp lệ", f"Vui lòng kiểm tra lại các ô số:\n{exc}")
+            return
+
+        save_config(self.config)
+        self.cmd_queue.put(CmdUpdateConfig(config=self.config))
+        messagebox.showinfo("Đã lưu", "Đã lưu cài đặt thành công.")
+
+    def _on_check_update(self) -> None:
+        url = self.var_update_url.get().strip() or self.config.update_url
+        if not url:
+            messagebox.showinfo("Cập nhật", "Chưa cấu hình URL cập nhật.")
+            return
+        webbrowser.open(url)
+
+    def _on_open_results(self) -> None:
+        if not self.results_path or not self.results_path.exists():
+            messagebox.showinfo("Chưa có file", "File kết quả chưa được tạo.")
+            return
+        os.startfile(str(self.results_path))  # type: ignore[attr-defined]
+
+    def _on_open_logs(self) -> None:
+        os.startfile(str(get_logs_dir()))  # type: ignore[attr-defined]
+
+    def _on_close(self) -> None:
+        if self.worker_state == "RUNNING":
+            if not messagebox.askyesno(
+                "Xác nhận thoát",
+                "Tool đang chạy. Bạn có chắc muốn dừng và đóng ứng dụng không? Tiến độ đã được lưu.",
+            ):
+                return
+        self.cmd_queue.put(CmdShutdown())
+        self.root.destroy()
+
+    # --- Event handling from worker ---
+
+    def _poll_events(self) -> None:
+        while True:
+            try:
+                evt = self.evt_queue.get_nowait()
+            except queue.Empty:
+                break
+            self._handle_event(evt)
+        self.root.after(100, self._poll_events)
+
+    def _handle_event(self, evt: Any) -> None:
+        if isinstance(evt, EvtStateChanged):
+            self.worker_state = evt.state
+            label = strings_vi.STATE_LABELS.get(evt.state, evt.state)
+            self.lbl_state.config(text=f"Trạng thái: {label}")
+            self._refresh_button_states()
+
+        elif isinstance(evt, EvtLoginStatus):
+            self.logged_in = evt.logged_in
+            self.lbl_login_status.config(
+                text=evt.message,
+                foreground="#15803d" if evt.logged_in else "#b45309",
+            )
+            self._refresh_button_states()
+
+        elif isinstance(evt, EvtGroupConfirmed):
+            if evt.ok:
+                self.confirmed_group_name = evt.group_name
+                self.confirmed_member_count = evt.member_count
+                self.lbl_group_info.config(
+                    text=f"{evt.group_name} ({evt.member_count} thành viên)",
+                    foreground="#15803d",
+                )
+            else:
+                messagebox.showwarning("Chưa xác nhận được nhóm", evt.error)
+            self._refresh_button_states()
+
+        elif isinstance(evt, EvtCanaryResult):
+            if not evt.during_run:
+                if evt.ok:
+                    self._canary_failed_at_start = False
+                    messagebox.showinfo("Kiểm tra Canary", evt.message)
+                else:
+                    self._canary_failed_at_start = True
+                    self._show_banner("amber", evt.message, action_mode="confirm_canary", action_text="Vẫn chạy")
+
+        elif isinstance(evt, EvtStatsUpdated):
+            c = evt.counts
+            added = c.get("ADDED", 0)
+            already = c.get("ALREADY_MEMBER", 0)
+            no_acc = c.get("NO_ACCOUNT", 0) + c.get("NO_ACCOUNT_UNCONFIRMED", 0)
+            recheck = c.get("RECHECK", 0) + c.get("UNVERIFIED", 0)
+            err = c.get("ERROR", 0)
+            selected = c.get("SELECTED", 0)
+            pending = c.get("PENDING", 0)
+            total_lookup = added + already + no_acc + recheck + err + selected + pending
+            processed = added + already + no_acc + err + selected
+            self.lbl_stats_main.config(
+                text=(
+                    f"Đã xử lý: {processed}/{total_lookup} | Đã thêm: {added} | "
+                    f"Đã trong nhóm: {already} | Không có TK: {no_acc} | "
+                    f"Quét lại: {recheck} | Lỗi: {err}"
+                )
+            )
+            rate_str = f"{evt.rolling_hit_rate:.1%}" if evt.rolling_hit_rate is not None else "—"
+            self.lbl_stats_rate.config(
+                text=f"Tỉ lệ tìm thấy gần nhất: {rate_str} | Lượt từ lần giới hạn trước: {evt.lookups_since_throttle}"
+            )
+            if evt.blocks:
+                parts = [f"Lô {b['block']}: {b['found']}/{b['total']}" for b in evt.blocks]
+                self.lbl_blocks.config(text="Theo lô 50 số: " + " | ".join(parts))
+            if evt.results_path:
+                self.results_path = Path(evt.results_path)
+
+        elif isinstance(evt, EvtBanner):
+            self._show_banner(
+                evt.level,
+                evt.message,
+                action_mode="retry" if evt.manual_retry else None,
+                action_text=strings_vi.BTN_RETRY_NOW,
+            )
+
+        elif isinstance(evt, EvtLogLine):
+            self._append_log_line(evt.line)
+
+        elif isinstance(evt, EvtError):
+            messagebox.showerror("Lỗi", evt.message)
+
+    def _show_banner(
+        self,
+        level: str,
+        message: str,
+        *,
+        action_mode: str | None = None,
+        action_text: str = "",
+    ) -> None:
+        if level == "none" or not message:
+            self.banner_frame.pack_forget()
+            return
+        bg = "#fee2e2" if level == "red" else "#fef3c7"
+        fg = "#991b1b" if level == "red" else "#92400e"
+        self.banner_frame.config(bg=bg)
+        self.banner_label.config(text=message, bg=bg, fg=fg)
+        self.banner_frame.pack(fill="x", before=self.notebook)
+        if action_mode:
+            self._banner_action_mode = action_mode
+            self.banner_action_btn.config(text=action_text)
+            self.banner_action_btn.pack(side="right", padx=(8, 0))
+        else:
+            self.banner_action_btn.pack_forget()
+
+    def _append_log_line(self, line: str) -> None:
+        self.txt_logs.config(state="normal")
+        self.txt_logs.insert("end", line + "\n")
+        # Keep approximately the last 100 lines
+        line_count = int(self.txt_logs.index("end-1c").split(".")[0])
+        if line_count > 120:
+            self.txt_logs.delete("1.0", f"{line_count - 100}.0")
+        self.txt_logs.see("end")
+        self.txt_logs.config(state="disabled")
+
+    def _refresh_button_states(self) -> None:
+        ready_to_start = (
+            self.logged_in
+            and bool(self.confirmed_group_name)
+            and self.current_summary is not None
+            and self.worker_state in ("READY", "LOGGED_IN", "DONE")
+        )
+        running = self.worker_state == "RUNNING"
+        paused = self.worker_state in ("PAUSED_USER", "PAUSED_ERROR")
+        throttled = self.worker_state == "PAUSED_THROTTLED"
+
+        self.btn_start.config(state="normal" if ready_to_start else "disabled")
+        self.btn_pause.config(state="normal" if running else "disabled")
+        self.btn_resume.config(state="normal" if paused else "disabled")
+        self.btn_stop.config(state="normal" if (running or paused or throttled) else "disabled")

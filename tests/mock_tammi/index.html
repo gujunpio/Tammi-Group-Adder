@@ -1,0 +1,390 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>Tammi Web (Mock)</title>
+  <style>
+    body { font-family: system-ui, sans-serif; margin: 0; display: flex; height: 100vh; background: #f5f5f5; }
+    .list-chat-left { width: 260px; background: #fff; border-right: 1px solid #e5e7eb; padding: 16px; }
+    .main-chat { flex: 1; display: flex; flex-direction: column; background: #fafafa; }
+    .header-info-conversation { background: #fff; border-bottom: 1px solid #e5e7eb; padding: 12px 20px; }
+    .chat-messages { flex: 1; padding: 16px; overflow-y: auto; }
+    .system-line { color: #666; font-size: 13px; text-align: center; margin: 8px 0; }
+    .right-panel { width: 280px; background: #fff; border-left: 1px solid #e5e7eb; padding: 16px; }
+    .add-btn-tile { display: inline-flex; flex-direction: column; align-items: center; cursor: pointer; padding: 8px 12px; border-radius: 8px; background: #f3f4f6; }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; }
+    .ant-modal-content { background: #fff; width: 520px; border-radius: 12px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); }
+    .ant-modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-weight: 600; font-size: 18px; }
+    .search-box { display: flex; align-items: center; border: 1px solid #d1d5db; border-radius: 999px; padding: 6px 12px; gap: 8px; }
+    .search-box input { border: none; outline: none; flex: 1; font-size: 14px; }
+    .app-card { display: flex; align-items: center; justify-content: space-between; padding: 10px; border-radius: 10px; cursor: pointer; margin-top: 8px; border: 1px solid #eee; }
+    .member-badge { font-size: 12px; background: #e5e7eb; color: #374151; padding: 2px 8px; border-radius: 999px; margin-left: 8px; }
+    .selected-strip { display: flex; gap: 8px; padding: 8px 0; flex-wrap: wrap; }
+    .selected-chip { background: #e0f2fe; padding: 4px 10px; border-radius: 999px; font-size: 12px; display: inline-flex; align-items: center; gap: 6px; }
+    .modal-footer { display: flex; gap: 12px; margin-top: 16px; }
+    .modal-footer button { flex: 1; padding: 10px; border-radius: 8px; border: 1px solid #d1d5db; cursor: pointer; font-weight: 600; }
+    .modal-footer button[disabled] { opacity: 0.4; cursor: not-allowed; }
+    .ant-checkbox-wrapper-disabled { opacity: 0.5; cursor: not-allowed; }
+    .hidden { display: none !important; }
+  </style>
+</head>
+<body>
+  <div id="login-screen" class="hidden" style="margin:auto; padding:32px; background:#fff; border-radius:12px;">
+    <h2>Đăng nhập Tammi</h2>
+    <p>Quét mã QR để đăng nhập</p>
+  </div>
+
+  <div id="app-shell" style="display:flex; width:100%; height:100%;">
+    <div class="list-chat-left">
+      <div class="flex items-center justify-between">
+        <h2 class="font-semibold text-3xl">Trò chuyện</h2>
+      </div>
+    </div>
+
+    <div class="main-chat">
+      <app-chat-header>
+        <div class="header-info-conversation">
+          <div class="flex flex-col">
+            <h2 class="owner-name chat-header-title" id="group-title">Mai Linh HR_ Việc Làm</h2>
+            <div class="text-sm text-text-tertiary" id="header-member-count">599 thành viên</div>
+          </div>
+        </div>
+      </app-chat-header>
+      <div class="chat-messages" id="chat-messages"></div>
+    </div>
+
+    <div class="right-panel">
+      <h3>Thông tin chung</h3>
+      <div class="add-btn-tile" id="btn-open-add-modal">
+        <div class="cursor-pointer">
+          <app-icon name="user-plus"></app-icon>
+        </div>
+        <h6>Thêm người</h6>
+      </div>
+      <div class="group-common">
+        <p class="font-medium flex-1" id="panel-member-count">Thành viên trong nhóm (599)</p>
+      </div>
+      <div class="group-common"><p class="font-medium flex-1">Thêm vào Yêu thích</p></div>
+    </div>
+  </div>
+
+  <div id="modal-host"></div>
+
+  <script>
+    const params = new URLSearchParams(window.location.search);
+    const delayMin = Number(params.get("delayMin") ?? "0");
+    const delayMax = Number(params.get("delayMax") ?? "0");
+    const throttleAfter = Number(params.get("throttleAfter") ?? "0"); // 0 = disabled
+    const throttleDurationMs = Number(params.get("throttleDurationMs") ?? "60000");
+    const verifyMismatch = params.get("verifyMismatch") === "1";
+    let isLoggedOut = params.get("loggedOut") === "1";
+
+    // Default test directory; tests may override via window.__MOCK_DIRECTORY__
+    window.__MOCK_DIRECTORY__ = {
+      "0977374629": { name: "Canary User", member: true },
+      "0375176768": { name: "ĐỖ THANH NGÂN", member: false },
+      "0336689440": { name: "trịnh thị sinh", member: false },
+      "0386075827": { name: "Nguyễn Văn A", member: false },
+      "0972367118": { name: "Trần Thị B", member: true },
+      "0975059413": { name: "Lê Văn C", member: false },
+      "0986038922": { name: "Phạm Thị D", member: false },
+      "0375823040": { name: "Hoàng Văn E", member: false },
+    };
+
+    let memberCount = Number(params.get("initialMembers") ?? "599");
+    let searchCounter = 0;
+    let throttledUntil = 0;
+    let forcedThrottled = false;
+    let modalOpen = false;
+    let selectedMap = new Map(); // digits -> { phone, name }
+    let currentQuery = "";
+    let currentResult = null; // null | { empty: true } | { digits, formatted, name, member }
+    let searchTimer = null;
+    let searchSeq = 0;
+
+    window.__setLoggedOut = (val) => {
+      isLoggedOut = Boolean(val);
+      renderShell();
+    };
+    window.__setThrottled = (val, durationMs = 60000) => {
+      forcedThrottled = Boolean(val);
+      throttledUntil = val ? Date.now() + durationMs : 0;
+    };
+    window.__setDirectory = (dir) => {
+      window.__MOCK_DIRECTORY__ = dir;
+    };
+    window.__setVerifyMismatch = (val) => {
+      window.__verifyMismatchOverride = Boolean(val);
+    };
+
+    function formatPhone(digits) {
+      if (digits.length === 10) {
+        return digits.slice(0, 4) + " " + digits.slice(4, 7) + " " + digits.slice(7);
+      }
+      return digits;
+    }
+
+    function renderShell() {
+      document.getElementById("login-screen").classList.toggle("hidden", !isLoggedOut);
+      document.getElementById("app-shell").classList.toggle("hidden", isLoggedOut);
+      document.getElementById("header-member-count").textContent = ` ${memberCount} thành viên `;
+      document.getElementById("panel-member-count").textContent = ` Thành viên trong nhóm (${memberCount}) `;
+    }
+
+    function openModal() {
+      modalOpen = true;
+      selectedMap.clear();
+      currentQuery = "";
+      currentResult = null;
+      renderModal();
+    }
+
+    function closeModal() {
+      modalOpen = false;
+      if (searchTimer) clearTimeout(searchTimer);
+      document.getElementById("modal-host").innerHTML = "";
+    }
+
+    function runSearch(query) {
+      if (searchTimer) clearTimeout(searchTimer);
+      const seq = ++searchSeq;
+      const digits = query.replace(/\D/g, "");
+      if (!digits) {
+        currentResult = null;
+        renderResultsArea();
+        return;
+      }
+
+      const waitMs = delayMax > delayMin
+        ? Math.floor(delayMin + Math.random() * (delayMax - delayMin))
+        : delayMin;
+
+      if (waitMs > 0) {
+        currentResult = { loading: true };
+        renderResultsArea();
+      }
+
+      searchTimer = setTimeout(() => {
+        if (!modalOpen || seq !== searchSeq) return;
+        searchCounter += 1;
+        if (throttleAfter > 0 && searchCounter > throttleAfter && throttledUntil === 0) {
+          throttledUntil = Date.now() + throttleDurationMs;
+        }
+        const isThrottled = forcedThrottled || (throttledUntil > 0 && Date.now() < throttledUntil);
+        if (!isThrottled && window.__MOCK_DIRECTORY__[digits]) {
+          const rec = window.__MOCK_DIRECTORY__[digits];
+          currentResult = {
+            empty: false,
+            digits,
+            formatted: formatPhone(digits),
+            name: rec.name,
+            member: Boolean(rec.member),
+          };
+        } else {
+          currentResult = { empty: true };
+        }
+        renderResultsArea();
+      }, waitMs);
+    }
+
+    function toggleSelect(digits, name) {
+      if (selectedMap.has(digits)) {
+        selectedMap.delete(digits);
+      } else {
+        selectedMap.set(digits, { phone: digits, name });
+      }
+      renderSelectedSection();
+      renderResultsArea();
+      renderFooterButtons();
+    }
+
+    function commitBatch() {
+      if (selectedMap.size === 0) return;
+      const addedNames = [];
+      const mismatch = window.__verifyMismatchOverride !== undefined ? window.__verifyMismatchOverride : verifyMismatch;
+      for (const [digits, info] of selectedMap.entries()) {
+        addedNames.push(info.name);
+        if (!mismatch && window.__MOCK_DIRECTORY__[digits]) {
+          window.__MOCK_DIRECTORY__[digits].member = true;
+        }
+      }
+      if (!mismatch) {
+        memberCount += selectedMap.size;
+      }
+      const line = document.createElement("div");
+      line.className = "system-line";
+      line.textContent = `Bạn đã thêm ${addedNames.join(", ")} vào nhóm`;
+      document.getElementById("chat-messages").appendChild(line);
+      closeModal();
+      renderShell();
+    }
+
+    function renderSelectedSection() {
+      const stripHost = document.getElementById("mock-selected-host");
+      if (!stripHost) return;
+      if (selectedMap.size === 0) {
+        stripHost.innerHTML = "";
+        return;
+      }
+      const chips = Array.from(selectedMap.entries()).map(([digits, info]) => `
+        <div class="selected-chip">
+          <span>${info.name}</span>
+          <button type="button" data-deselect="${digits}" aria-label="Deselect ${digits}">×</button>
+        </div>
+      `).join("");
+      stripHost.innerHTML = `
+        <div class="text-text-tertiary font-semibold w-full text-start my-2 ng-star-inserted"> Đã chọn (${selectedMap.size}) </div>
+        <div class="selected-strip">${chips}</div>
+      `;
+      stripHost.querySelectorAll("button[data-deselect]").forEach((btn) => {
+        btn.addEventListener("click", () => {
+          const d = btn.getAttribute("data-deselect");
+          selectedMap.delete(d);
+          renderSelectedSection();
+          renderResultsArea();
+          renderFooterButtons();
+        });
+      });
+    }
+
+    function renderResultsArea() {
+      const host = document.getElementById("mock-results-host");
+      if (!host) return;
+      if (!currentResult) {
+        host.innerHTML = "";
+        return;
+      }
+      if (currentResult.loading) {
+        host.innerHTML = `<div class="loading-indicator" style="padding:20px;color:#888;">Đang tìm kiếm...</div>`;
+        return;
+      }
+      if (currentResult.empty) {
+        host.innerHTML = `
+          <div class="flex flex-col items-center justify-center pt-20 gap-4 h-full ng-star-inserted">
+            <h1 class="text-text-primary font-semibold text-lg font-heading">Không tìm thấy kết quả</h1>
+          </div>
+        `;
+        return;
+      }
+      const r = currentResult;
+      const isChecked = selectedMap.has(r.digits);
+      const disabledAttr = r.member ? "disabled" : "";
+      const wrapperDisCls = r.member ? " ant-checkbox-wrapper-disabled" : "";
+      const boxDisCls = r.member ? " ant-checkbox-disabled" : "";
+      const boxChkCls = isChecked ? " ant-checkbox-checked" : "";
+      const wrapperChkCls = isChecked ? " ant-checkbox-wrapper-checked" : "";
+      const badgeHtml = r.member ? `<span class="member-badge">Thành viên</span>` : "";
+
+      host.innerHTML = `
+        <app-virtual-scroll>
+          <div class="app-virtual-scroll-viewport">
+            <div class="app-virtual-scroll-inner">
+              <div class="app-virtual-scroll-row" data-index="0">
+                <h3 class="text-text-tertiary font-semibold mt-2 mb-1 flex justify-between ng-star-inserted"> Kết quả tìm kiếm </h3>
+              </div>
+              <div class="app-virtual-scroll-row" data-index="1">
+                <div class="flex items-center gap-4 select-none cursor-pointer rounded-xl app-card ng-star-inserted">
+                  <div class="flex items-center gap-3 flex-1 min-w-0">
+                    <div class="flex flex-col min-w-0">
+                      <div class="flex items-center gap-2">
+                        <p class="owner-name font-semibold text-base truncate"> ${r.formatted} </p>
+                        ${badgeHtml}
+                      </div>
+                      <span class="text-text-secondary text-sm truncate ng-star-inserted">~ ${r.name}</span>
+                    </div>
+                  </div>
+                  <div nz-checkbox="" class="ant-checkbox-wrapper shrink-0${wrapperDisCls}${wrapperChkCls}" aria-label="Chọn ${r.formatted}">
+                    <span class="ant-checkbox${boxDisCls}${boxChkCls}">
+                      <input type="checkbox" class="ant-checkbox-input" ${isChecked ? "checked" : ""} ${disabledAttr} />
+                      <span class="ant-checkbox-inner"></span>
+                    </span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </app-virtual-scroll>
+      `;
+
+      if (!r.member) {
+        const cbWrapper = host.querySelector("[nz-checkbox]");
+        cbWrapper.addEventListener("click", (e) => {
+          e.preventDefault();
+          toggleSelect(r.digits, r.name);
+        });
+      }
+    }
+
+    function renderFooterButtons() {
+      const addBtn = document.getElementById("mock-btn-add");
+      if (!addBtn) return;
+      if (selectedMap.size === 0) {
+        addBtn.setAttribute("disabled", "true");
+        addBtn.disabled = true;
+      } else {
+        addBtn.removeAttribute("disabled");
+        addBtn.disabled = false;
+      }
+    }
+
+    function renderModal() {
+      const host = document.getElementById("modal-host");
+      host.innerHTML = `
+        <nz-modal-container tabindex="-1" role="dialog" class="modal-backdrop ant-modal-wrap">
+          <div role="document" class="ant-modal">
+            <div class="ant-modal-content">
+              <div class="ant-modal-header">
+                <div class="ant-modal-title"><div>Thêm thành viên</div></div>
+                <button type="button" aria-label="Close" nz-modal-close="" class="ant-modal-close" id="mock-btn-close">×</button>
+              </div>
+              <div class="ant-modal-body">
+                <app-create-group-popup>
+                  <app-picker-checkbox-ui>
+                    <div class="search-box">
+                      <input id="mock-search-input" type="text" appdebounce="" placeholder="Tìm kiếm tên, số điện thoại" />
+                      <span nz-input-group-slot="" type="suffix" class="ant-input-suffix">
+                        <app-icon name="meeting/clear-input-icon" id="mock-clear-btn" style="cursor:pointer;">✕</app-icon>
+                      </span>
+                    </div>
+                    <div id="mock-selected-host"></div>
+                    <div id="mock-results-host" style="min-height: 220px;"></div>
+                  </app-picker-checkbox-ui>
+                  <div class="modal-footer">
+                    <button type="button" id="mock-btn-cancel">Hủy</button>
+                    <button type="button" nz-button="" nztype="primary" id="mock-btn-add" disabled="true"><span> Thêm </span></button>
+                  </div>
+                </app-create-group-popup>
+              </div>
+            </div>
+          </div>
+        </nz-modal-container>
+      `;
+
+      const inp = document.getElementById("mock-search-input");
+      inp.addEventListener("input", (e) => {
+        currentQuery = e.target.value;
+        runSearch(currentQuery);
+      });
+      document.getElementById("mock-clear-btn").addEventListener("click", () => {
+        inp.value = "";
+        currentQuery = "";
+        runSearch("");
+      });
+      document.getElementById("mock-btn-close").addEventListener("click", closeModal);
+      document.getElementById("mock-btn-cancel").addEventListener("click", closeModal);
+      document.getElementById("mock-btn-add").addEventListener("click", commitBatch);
+
+      renderSelectedSection();
+      renderResultsArea();
+      renderFooterButtons();
+    }
+
+    document.getElementById("btn-open-add-modal").addEventListener("click", openModal);
+    document.addEventListener("keydown", (e) => {
+      if (e.key === "Escape" && modalOpen) closeModal();
+    });
+
+    renderShell();
+  </script>
+</body>
+</html>
