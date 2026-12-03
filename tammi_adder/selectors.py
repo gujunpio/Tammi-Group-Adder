@@ -52,8 +52,20 @@ def panel_member_count(page: Page) -> Locator:
 
 
 def add_people_tile(page: Page) -> Locator:
-    """Right-panel 'Thêm người' action tile (div containing h6)."""
-    return page.locator("div:has(> h6)", has_text=TXT_ADD_PEOPLE_TILE).first
+    """Right-panel 'Thêm người' clickable icon circle inside the action tile."""
+    return page.locator(
+        f'div:has(> h6:has-text("{TXT_ADD_PEOPLE_TILE}")) > div.cursor-pointer'
+    ).first
+
+
+def header_info_button(page: Page) -> Locator:
+    """Conversation header info toggle button (expands/collapses 'Thông tin chung')."""
+    return chat_header(page).locator('button:has(app-icon[name^="info"])').first
+
+
+def left_chat_item_by_name(page: Page, group_name: str) -> Locator:
+    """Left sidebar conversation item matching ``group_name``."""
+    return page.locator(".list-chat-left span.owner-name", has_text=group_name).first
 
 
 def add_member_dialog(page: Page) -> Locator:

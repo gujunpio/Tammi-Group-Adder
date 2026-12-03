@@ -11,7 +11,8 @@
     .chat-messages { flex: 1; padding: 16px; overflow-y: auto; }
     .system-line { color: #666; font-size: 13px; text-align: center; margin: 8px 0; }
     .right-panel { width: 280px; background: #fff; border-left: 1px solid #e5e7eb; padding: 16px; }
-    .add-btn-tile { display: inline-flex; flex-direction: column; align-items: center; cursor: pointer; padding: 8px 12px; border-radius: 8px; background: #f3f4f6; }
+    .add-btn-tile { display: inline-flex; flex-direction: column; align-items: center; gap: 8px; }
+    .add-btn-circle { display: flex; align-items: center; justify-content: center; cursor: pointer; width: 56px; height: 48px; border-radius: 999px; background: #f3f4f6; }
     .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,0.4); display: flex; align-items: center; justify-content: center; }
     .ant-modal-content { background: #fff; width: 520px; border-radius: 12px; padding: 20px; box-shadow: 0 10px 30px rgba(0,0,0,0.2); }
     .ant-modal-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 12px; font-weight: 600; font-size: 18px; }
@@ -39,25 +40,31 @@
       <div class="flex items-center justify-between">
         <h2 class="font-semibold text-3xl">Trò chuyện</h2>
       </div>
+      <div id="mock-chat-item" style="margin-top:12px; padding:8px; cursor:pointer; border-radius:8px; background:#f3f4f6;">
+        <span class="owner-name">Mai Linh HR_ Việc Làm</span>
+      </div>
     </div>
 
-    <div class="main-chat">
+    <div class="main-chat" id="mock-main-chat">
       <app-chat-header>
-        <div class="header-info-conversation">
+        <div class="header-info-conversation" style="display:flex; justify-content:space-between; align-items:center;">
           <div class="flex flex-col">
             <h2 class="owner-name chat-header-title" id="group-title">Mai Linh HR_ Việc Làm</h2>
             <div class="text-sm text-text-tertiary" id="header-member-count">599 thành viên</div>
           </div>
+          <button type="button" id="mock-info-btn" class="action-button chat-action-button">
+            <app-icon name="info-filled">i</app-icon>
+          </button>
         </div>
       </app-chat-header>
       <div class="chat-messages" id="chat-messages"></div>
     </div>
 
-    <div class="right-panel">
+    <div class="right-panel" id="mock-right-panel">
       <h3>Thông tin chung</h3>
-      <div class="add-btn-tile" id="btn-open-add-modal">
-        <div class="cursor-pointer">
-          <app-icon name="user-plus"></app-icon>
+      <div class="add-btn-tile">
+        <div class="cursor-pointer add-btn-circle" id="btn-open-add-modal">
+          <app-icon name="user-plus">+</app-icon>
         </div>
         <h6>Thêm người</h6>
       </div>
@@ -384,9 +391,38 @@
       renderFooterButtons();
     }
 
+    let panelVisible = true;
+    let chatOpen = true;
+    window.__setPanelVisible = (val) => {
+      panelVisible = Boolean(val);
+      document.getElementById("mock-right-panel").classList.toggle("hidden", !panelVisible);
+    };
+    window.__setChatOpen = (val) => {
+      chatOpen = Boolean(val);
+      document.getElementById("mock-main-chat").classList.toggle("hidden", !chatOpen);
+      if (!chatOpen) {
+        document.getElementById("mock-right-panel").classList.add("hidden");
+      } else {
+        document.getElementById("mock-right-panel").classList.toggle("hidden", !panelVisible);
+      }
+    };
+
+    document.getElementById("mock-info-btn").addEventListener("click", () => {
+      window.__setPanelVisible(!panelVisible);
+    });
+    document.getElementById("mock-chat-item").addEventListener("click", () => {
+      window.__setChatOpen(true);
+    });
     document.getElementById("btn-open-add-modal").addEventListener("click", openModal);
     document.addEventListener("keydown", (e) => {
-      if (e.key === "Escape" && modalOpen) closeModal();
+      if (e.key === "Escape") {
+        if (modalOpen) {
+          closeModal();
+        } else {
+          // Real Tammi closes the active chat when Escape is pressed with no modal open.
+          window.__setChatOpen(false);
+        }
+      }
     });
 
     renderShell();

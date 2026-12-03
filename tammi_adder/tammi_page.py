@@ -88,6 +88,7 @@ class TammiPageDriver:
     def __init__(self, page: Page, logs_dir: Path) -> None:
         self.page = page
         self.logs_dir = logs_dir
+        self.target_group_name: str = ""
 
     def is_logged_in(self, timeout_ms: int = 2000) -> bool:
         """Return True when the 'Trò chuyện' chat list is visible."""
@@ -134,12 +135,43 @@ class TammiPageDriver:
         if title_loc.count() == 0 or not title_loc.is_visible():
             raise TammiPageError("Group header title is not visible")
         name = title_loc.inner_text().strip()
+        self.target_group_name = name
         count = self.read_member_count()
         return GroupInfo(name=name, member_count=count)
 
     def is_modal_open(self) -> bool:
         dialog = selectors.add_member_dialog(self.page)
         return dialog.count() > 0 and dialog.is_visible()
+
+    def _ensure_group_and_panel_open(self) -> None:
+        """Ensure the target group chat and right 'Thông tin chung' panel are visible."""
+        tile = selectors.add_people_tile(self.page)
+        if tile.count() > 0 and tile.is_visible():
+            return
+
+        title_loc = selectors.group_title(self.page)
+        if (title_loc.count() == 0 or not title_loc.is_visible()) and self.target_group_name:
+            chat_item = selectors.left_chat_item_by_name(self.page, self.target_group_name)
+            if chat_item.count() > 0 and chat_item.is_visible():
+                logger.info("Re-opening target group %r from left chat list.", self.target_group_name)
+                chat_item.click()
+                try:
+                    title_loc.wait_for(state="visible", timeout=4000)
+                except Exception:  # noqa: BLE001
+                    pass
+
+        if tile.count() > 0 and tile.is_visible():
+            return
+
+        if title_loc.count() > 0 and title_loc.is_visible():
+            info_btn = selectors.header_info_button(self.page)
+            if info_btn.count() > 0 and info_btn.is_visible():
+                logger.info("Expanding right 'Thông tin chung' panel via header info button.")
+                info_btn.click()
+                try:
+                    tile.wait_for(state="visible", timeout=3000)
+                except Exception:  # noqa: BLE001
+                    pass
 
     def open_modal(self, timeout_ms: int = 8000) -> None:
         """Ensure the 'Thêm thành viên' modal is open."""
@@ -148,13 +180,24 @@ class TammiPageDriver:
         if not self.is_logged_in(timeout_ms=2000):
             raise SessionExpiredError("Tammi session is not logged in")
 
+        self._ensure_group_and_panel_open()
         tile = selectors.add_people_tile(self.page)
         if tile.count() == 0 or not tile.is_visible():
             raise TammiPageError("'Thêm người' button is not visible on the right panel")
-        tile.click()
+
         dialog = selectors.add_member_dialog(self.page)
-        dialog.wait_for(state="visible", timeout=timeout_ms)
-        selectors.search_input(dialog).wait_for(state="visible", timeout=timeout_ms)
+        per_try_ms = max(2000, timeout_ms // 2)
+        for attempt in range(2):
+            tile.click()
+            try:
+                dialog.wait_for(state="visible", timeout=per_try_ms)
+                selectors.search_input(dialog).wait_for(state="visible", timeout=timeout_ms)
+                return
+            except Exception:  # noqa: BLE001
+                if attempt == 0:
+                    logger.warning("Modal did not open after clicking 'Thêm người'; retrying click.")
+                    continue
+                raise
 
     def close_modal(self, timeout_ms: int = 5000) -> None:
         """Close the 'Thêm thành viên' modal if it is currently open."""
@@ -419,8 +462,6 @@ class TammiPageDriver:
             try:
                 if self.is_modal_open():
                     self.close_modal(timeout_ms=4000)
-                else:
-                    self.page.keyboard.press("Escape")
                 self.page.wait_for_timeout(400 * attempt)
                 self.open_modal(timeout_ms=6000)
                 if self.selected_count() == 0:

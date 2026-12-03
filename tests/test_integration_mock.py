@@ -417,3 +417,33 @@ def test_worker_skips_unknown_blank_account_and_exports_note(tmp_path):
         worker.join(timeout=5.0)
 
 
+def test_page_driver_recovers_collapsed_panel_and_closed_chat(tmp_path):
+    url = _mock_url(delayMin=20, delayMax=40)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(tmp_path / "prof_rec"),
+            channel="chrome",
+            headless=True,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded")
+            driver = TammiPageDriver(page, tmp_path / "logs")
+
+            info = driver.read_group_info()
+            assert info.name == "Mai Linh HR_ Việc Làm"
+
+            # 1. Collapse right panel -> open_modal() must auto-expand via info button and open modal.
+            page.evaluate("window.__setPanelVisible(false)")
+            driver.open_modal()
+            assert driver.is_modal_open() is True
+            driver.close_modal()
+
+            # 2. Close active chat (simulating escaped chat view) -> recover_ui() must re-open group & modal.
+            page.evaluate("window.__setChatOpen(false)")
+            assert driver.recover_ui() is True
+            assert driver.is_modal_open() is True
+        finally:
+            ctx.close()
+
+

@@ -218,8 +218,12 @@ class WorkerThread(threading.Thread):
                 kwargs: dict[str, Any] = {
                     "user_data_dir": str(self.profile_dir),
                     "headless": self.headless,
-                    "viewport": None if not self.headless else {"width": 1280, "height": 800},
                 }
+                if self.headless:
+                    kwargs["viewport"] = {"width": 1280, "height": 800}
+                else:
+                    kwargs["no_viewport"] = True
+                    kwargs["args"] = ["--start-maximized"]
                 if ch:
                     kwargs["channel"] = ch
                 self._context = self._pw.chromium.launch_persistent_context(**kwargs)
@@ -315,6 +319,8 @@ class WorkerThread(threading.Thread):
             logger.info("Reverted %d uncommitted SELECTED phones back to PENDING.", reverted)
 
         self._results_path = cmd.results_path
+        if self._driver is not None and cmd.group_name:
+            self._driver.target_group_name = cmd.group_name
         self._detector = RateLimitDetector(
             window_size=self.config.window_size,
             min_hit_rate=self.config.min_hit_rate,
