@@ -314,6 +314,8 @@ class TammiAdderApp:
         self.var_pq_max = tk.IntVar(value=self.config.proactive_quota.max_lookups)
         self.var_pq_min = tk.IntVar(value=self.config.proactive_quota.per_minutes)
         self.var_daily_cap = tk.IntVar(value=self.config.daily_cap_lookups)
+        self.var_unlimited_cap = tk.BooleanVar(value=(self.config.daily_cap_lookups <= 0))
+        self._last_nonzero_cap = self.config.daily_cap_lookups if self.config.daily_cap_lookups > 0 else 350
         self.var_update_url = tk.StringVar(value=self.config.update_url)
 
         fields = [
@@ -381,13 +383,13 @@ class TammiAdderApp:
                 "Chu kỳ kiểm tra lại sau nghỉ (phút):",
                 self.var_recovery_min,
                 None,
-                "Nếu hết nghỉ mà vẫn bị chặn, cứ mỗi X phút thử lại Canary 1 lần.",
+                "Nếu hết nghỉ mà vẫn bị chặn, thử 1 lần rồi tự giãn dần (1x → 2x → 4x, tối đa 60 phút).",
             ),
             (
                 "Giới hạn lượt quét trong ngày:",
                 self.var_daily_cap,
                 None,
-                "Đạt mốc này trong ngày tool tự tạm dừng để bảo vệ tài khoản (0 = tắt).",
+                "Đạt mốc này trong ngày tool tự tạm dừng (chọn Không giới hạn để chạy liên tục).",
             ),
             (
                 "Hạn mức chủ động (số lượt / phút):",
@@ -398,11 +400,19 @@ class TammiAdderApp:
         ]
 
         self.adv_frame.columnconfigure(3, weight=1)
+        self.entry_daily_cap: ttk.Entry | None = None
         for r_idx, (label, v1, v2, note) in enumerate(fields):
             ttk.Label(self.adv_frame, text=label).grid(row=r_idx, column=0, sticky="w", pady=2)
-            ttk.Entry(self.adv_frame, textvariable=v1, width=10).grid(
-                row=r_idx, column=1, sticky="w", padx=6, pady=2
-            )
+            entry = ttk.Entry(self.adv_frame, textvariable=v1, width=10)
+            entry.grid(row=r_idx, column=1, sticky="w", padx=6, pady=2)
+            if v1 is self.var_daily_cap:
+                self.entry_daily_cap = entry
+                ttk.Checkbutton(
+                    self.adv_frame,
+                    text="Không giới hạn",
+                    variable=self.var_unlimited_cap,
+                    command=self._on_toggle_unlimited_cap,
+                ).grid(row=r_idx, column=2, sticky="w", padx=6, pady=2)
             if v2 is not None:
                 ttk.Entry(self.adv_frame, textvariable=v2, width=10).grid(
                     row=r_idx, column=2, sticky="w", padx=6, pady=2
@@ -415,6 +425,8 @@ class TammiAdderApp:
                 wraplength=430,
                 justify="left",
             ).grid(row=r_idx, column=3, sticky="w", padx=(10, 0), pady=2)
+
+        self._sync_daily_cap_ui()
 
         next_r = len(fields)
         ttk.Checkbutton(
@@ -616,7 +628,39 @@ class TammiAdderApp:
         self.var_rest_min.set(values["batch_rest_sec"][0])
         self.var_rest_max.set(values["batch_rest_sec"][1])
         self.var_daily_cap.set(values["daily_cap_lookups"])
+        self._sync_daily_cap_ui()
         apply_preset(self.config, preset_key)
+
+    def _on_toggle_unlimited_cap(self) -> None:
+        if self.var_unlimited_cap.get():
+            try:
+                cur = int(self.var_daily_cap.get())
+                if cur > 0:
+                    self._last_nonzero_cap = cur
+            except (ValueError, tk.TclError):
+                pass
+            self.var_daily_cap.set(0)
+            if self.entry_daily_cap is not None:
+                self.entry_daily_cap.config(state="disabled")
+        else:
+            if self.entry_daily_cap is not None:
+                self.entry_daily_cap.config(state="normal")
+            try:
+                cur = int(self.var_daily_cap.get())
+            except (ValueError, tk.TclError):
+                cur = 0
+            if cur <= 0:
+                self.var_daily_cap.set(self._last_nonzero_cap)
+
+    def _sync_daily_cap_ui(self) -> None:
+        try:
+            cur = int(self.var_daily_cap.get())
+        except (ValueError, tk.TclError):
+            cur = 0
+        unlimited = cur <= 0
+        self.var_unlimited_cap.set(unlimited)
+        if self.entry_daily_cap is not None:
+            self.entry_daily_cap.config(state="disabled" if unlimited else "normal")
 
     def _toggle_advanced(self) -> None:
         self._adv_visible = not self._adv_visible
@@ -650,6 +694,7 @@ class TammiAdderApp:
         self.var_pq_max.set(defaults.proactive_quota.max_lookups)
         self.var_pq_min.set(defaults.proactive_quota.per_minutes)
         self.var_daily_cap.set(defaults.daily_cap_lookups)
+        self._sync_daily_cap_ui()
         self.var_update_url.set(defaults.update_url)
 
     def _on_reset_defaults(self) -> None:
@@ -681,7 +726,11 @@ class TammiAdderApp:
             self.config.proactive_quota.enabled = bool(self.var_pq_enabled.get())
             self.config.proactive_quota.max_lookups = int(self.var_pq_max.get())
             self.config.proactive_quota.per_minutes = int(self.var_pq_min.get())
+            if self.var_unlimited_cap.get():
+                self.var_daily_cap.set(0)
             self.config.daily_cap_lookups = int(self.var_daily_cap.get())
+            if self.config.daily_cap_lookups > 0:
+                self._last_nonzero_cap = self.config.daily_cap_lookups
             self.config.update_url = self.var_update_url.get().strip()
         except (ValueError, tk.TclError) as exc:
             messagebox.showerror("Giá trị không hợp lệ", f"Vui lòng kiểm tra lại các ô số:\n{exc}")

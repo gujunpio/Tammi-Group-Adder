@@ -51,20 +51,22 @@ Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng 
 
 ## 3. Hiểu các cảnh báo & giới hạn tìm kiếm
 
-Tammi không hiện thông báo lỗi khi bạn tìm kiếm quá nhiều, mà chỉ âm thầm trả về *"Không tìm thấy kết quả"* trong khoảng 1 giờ.
+Tammi không hiện thông báo lỗi khi bạn tìm kiếm quá nhiều, mà có thể âm thầm trả về *"Không tìm thấy kết quả"* trong một khoảng thời gian (từ vài chục phút tới qua ngày mới).
 
 - **Biểu ngữ màu vàng (Tỉ lệ tìm thấy thấp):** Tool đã thử lại bằng số mẫu (Canary) và thấy tìm kiếm vẫn hoạt động bình thường — danh sách đoạn đó chỉ ít tài khoản Tammi, tool vẫn chạy tiếp.
 - **Biểu ngữ màu đỏ (Nghi bị giới hạn tìm kiếm):** Số mẫu cũng không ra kết quả. Tool sẽ:
   1. Lưu/thêm nốt những người đã tick hợp lệ,
   2. Đánh dấu các số vừa quét trượt gần nhất thành **`RECHECK`** để quét lại sau khi hồi phục,
-  3. Tự nghỉ theo thời gian cài đặt (mặc định 60 phút) có đồng hồ đếm ngược, rồi tự thử lại số mẫu và chạy tiếp.
+  3. Tự nghỉ lần đầu theo thời gian cài đặt (mặc định **`15` phút**) có đồng hồ đếm ngược, sau đó thử lại 1 lần bằng số mẫu và tự giãn chu kỳ (`15 → 15 → 30 → 30 → 60` phút) nếu Tammi vẫn khóa dài (tránh gửi quá nhiều lượt kiểm tra vô ích). Bạn cũng có thể bấm **`Thử lại`** bất cứ lúc nào.
 - **Biểu ngữ màu đỏ (Lỗi xác minh hoặc hết phiên đăng nhập):** Tool dừng hẳn và **không tự bấm Thêm lại** để tránh thêm trùng hoặc sai lệch. Hãy kiểm tra Chrome và thư mục log trước khi nhấn **"Tiếp tục"**.
 
 ---
 
 ## 4. Lưu ý vận hành
 
-- Chỉ mở **1 cửa sổ TammiAdder** tại một thời điểm.
+- Mặc định tool đặt **Không giới hạn lượt quét/ngày**; bạn có thể vào tab **Cài đặt → Cài đặt nâng cao** để đặt giới hạn ngày hoặc bật hạn mức chủ động nếu muốn.
+- Khi đang chạy hoặc đang đếm ngược chờ phục hồi, tool **tự chống Windows ngủ (Sleep)** nhưng vẫn cho phép tắt màn hình bình thường (tránh gập nắp laptop nếu Windows cài đóng nắp = Sleep).
+- File kết quả Excel (`Mở file kết quả`) tách riêng 2 cột **`Ngày cập nhật`** (`DD/MM/YYYY`) và **`Giờ cập nhật`** (`HH:MM:SS`) đúng theo giờ máy tính.
 - Nên giữ cửa sổ Chrome của Tammi ở chế độ **toàn màn hình** và không thu nhỏ xuống taskbar khi đang chạy (có thể chuyển sang Desktop khác bằng Windows Task View `Win + Tab` để làm việc khác song song).
-- Nên giữ chế độ **An toàn** hoặc **Cân bằng** trong tab **Cài đặt** để hạn chế bị Tammi khóa tìm kiếm.
+- Để chạy **nhiều tài khoản Tammi trên cùng 1 máy Windows**, tạo bản sao file `run_app.bat` (hoặc shortcut tới `TammiAdder.exe`) với biến môi trường `TAMMI_ADDER_DATA_DIR` trỏ vào các thư mục dữ liệu riêng (ví dụ `D:\TammiData\acc1`, `D:\TammiData\acc2`).
 - Chỉ sử dụng công cụ cho danh sách liên hệ mà đội nhóm được phép liên hệ theo quy định.

@@ -34,6 +34,11 @@ def utc_now_iso() -> str:
     return datetime.now(timezone.utc).isoformat(timespec="seconds")
 
 
+def local_now_iso() -> str:
+    """Return an ISO-8601 timestamp string in the computer's local timezone."""
+    return datetime.now().astimezone().isoformat(timespec="seconds")
+
+
 @dataclass(frozen=True)
 class JobRecord:
     id: int
@@ -178,7 +183,7 @@ class JobStore:
         if row is not None:
             return self._row_to_job(row), False
 
-        now = utc_now_iso()
+        now = local_now_iso()
         cfg_json = json.dumps(config_dict or {}, ensure_ascii=False)
         with self._conn:
             cur = self._conn.execute(
@@ -206,7 +211,7 @@ class JobStore:
 
     def seed_entries(self, job_id: int, entries: Iterable[ProcessedPhoneEntry]) -> None:
         """Insert initial phone entries for a newly created job (idempotent)."""
-        now = utc_now_iso()
+        now = local_now_iso()
         phone_rows = []
         non_lookup_rows = []
         for entry in entries:
@@ -270,7 +275,7 @@ class JobStore:
 
     def reset_selected_to_pending(self, job_id: int) -> int:
         """Revert uncommitted SELECTED numbers back to PENDING after crash/restart."""
-        now = utc_now_iso()
+        now = local_now_iso()
         with self._conn:
             cur = self._conn.execute(
                 """
@@ -324,7 +329,7 @@ class JobStore:
     ) -> None:
         if status not in VALID_STATUSES:
             raise ValueError(f"Invalid status: {status}")
-        now = utc_now_iso()
+        now = local_now_iso()
         fields = ["status = ?", "updated_at = ?"]
         params: list[object] = [status, now]
         if display_name is not None:
@@ -355,7 +360,7 @@ class JobStore:
         phone_list = list(phones)
         if not phone_list:
             return 0
-        now = utc_now_iso()
+        now = local_now_iso()
         with self._conn:
             if note is not None:
                 self._conn.executemany(
@@ -485,7 +490,7 @@ class JobStore:
                 INSERT INTO events (job_id, ts, level, kind, message)
                 VALUES (?, ?, ?, ?, ?)
                 """,
-                (job_id, utc_now_iso(), level, kind, message),
+                (job_id, local_now_iso(), level, kind, message),
             )
 
     def record_throttle_event(
@@ -500,7 +505,7 @@ class JobStore:
                 INSERT INTO throttle_events (job_id, ts, lookups_since_prev, canary_ok_after_minutes)
                 VALUES (?, ?, ?, ?)
                 """,
-                (job_id, utc_now_iso(), lookups_since_prev, canary_ok_after_minutes),
+                (job_id, local_now_iso(), lookups_since_prev, canary_ok_after_minutes),
             )
             return int(cur.lastrowid)
 

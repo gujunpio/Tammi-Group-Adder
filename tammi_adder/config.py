@@ -36,13 +36,13 @@ class AppConfig:
     window_size: int = 30
     min_hit_rate: float = 0.10
     miss_streak_trigger: int = 20
-    cooldown_minutes: int = 60
-    recovery_check_minutes: int = 10
+    cooldown_minutes: int = 15
+    recovery_check_minutes: int = 15
     auto_resume: bool = True
     canary_phone: str = "0977374629"
 
     proactive_quota: ProactiveQuotaConfig = field(default_factory=ProactiveQuotaConfig)
-    daily_cap_lookups: int = 800
+    daily_cap_lookups: int = 0
     preset: str = "balanced"
     update_url: str = ""
 
@@ -110,19 +110,19 @@ PRESETS: dict[str, dict[str, Any]] = {
         "lookup_delay_sec": (3.5, 7.0),
         "add_batch_size": 8,
         "batch_rest_sec": (40.0, 120.0),
-        "daily_cap_lookups": 400,
+        "daily_cap_lookups": 0,
     },
     "balanced": {
         "lookup_delay_sec": (2.0, 4.5),
         "add_batch_size": 10,
         "batch_rest_sec": (20.0, 60.0),
-        "daily_cap_lookups": 800,
+        "daily_cap_lookups": 0,
     },
     "fast": {
         "lookup_delay_sec": (1.2, 2.5),
         "add_batch_size": 15,
         "batch_rest_sec": (10.0, 30.0),
-        "daily_cap_lookups": 1500,
+        "daily_cap_lookups": 0,
     },
 }
 

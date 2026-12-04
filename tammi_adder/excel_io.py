@@ -191,6 +191,20 @@ def read_sheet_rows(
         wb.close()
 
 
+def split_local_datetime(raw: object) -> tuple[str, str]:
+    """Convert an ISO timestamp (or blank) into local (DD/MM/YYYY, HH:MM:SS)."""
+    text = str(raw or "").strip()
+    if not text:
+        return "", ""
+    try:
+        dt = datetime.fromisoformat(text)
+    except ValueError:
+        return text, ""
+    if dt.tzinfo is not None:
+        dt = dt.astimezone()
+    return dt.strftime("%d/%m/%Y"), dt.strftime("%H:%M:%S")
+
+
 def default_results_path(input_path: Path | str, sheet_name: str, output_dir: Path | None = None) -> Path:
     """Build ``Results_<inputname>_<sheet>_<YYYYMMDD_HHMM>.xlsx``."""
     src = Path(input_path)
@@ -221,7 +235,8 @@ def write_results_workbook(
         "Thời gian chia data",
         "Trạng thái",
         "Tên hiển thị",
-        "Thời gian cập nhật",
+        "Ngày cập nhật",
+        "Giờ cập nhật",
         "Ghi chú",
     ]
     ws.append(headers)
@@ -229,6 +244,7 @@ def write_results_workbook(
     for row in rows:
         status_code = str(row.get("status", ""))
         status_text = STATUS_LABELS.get(status_code, status_code)
+        date_str, time_str = split_local_datetime(row.get("updated_at", ""))
         ws.append(
             [
                 row.get("source_sheet", ""),
@@ -238,13 +254,14 @@ def write_results_workbook(
                 str(row.get("assigned_date", "")),
                 status_text,
                 str(row.get("display_name", "")),
-                str(row.get("updated_at", "")),
+                date_str,
+                time_str,
                 str(row.get("note", "")),
             ]
         )
-        # Ensure phone cell stays formatted as text so Excel preserves leading zeros.
-        phone_cell = ws.cell(row=ws.max_row, column=4)
-        phone_cell.number_format = "@"
+        # Ensure phone, date, and time cells stay formatted as text in Excel.
+        for col_idx in (4, 8, 9):
+            ws.cell(row=ws.max_row, column=col_idx).number_format = "@"
 
     base = Path(target_path)
     base.parent.mkdir(parents=True, exist_ok=True)

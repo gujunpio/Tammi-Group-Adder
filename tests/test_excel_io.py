@@ -1,11 +1,14 @@
 """Unit tests for Excel inspection, reading as text, and results export."""
 
+from datetime import datetime
+
 from openpyxl import Workbook, load_workbook
 
 from tammi_adder.excel_io import (
     inspect_sheet,
     list_sheets,
     read_sheet_rows,
+    split_local_datetime,
     write_results_workbook,
 )
 
@@ -72,8 +75,32 @@ def test_write_results_workbook_preserves_leading_zero_and_fallback(tmp_path):
 
     wb = load_workbook(str(written))
     ws = wb["Results"]
+    assert ws.cell(row=1, column=8).value == "Ngày cập nhật"
+    assert ws.cell(row=1, column=9).value == "Giờ cập nhật"
+    assert ws.cell(row=1, column=10).value == "Ghi chú"
+
     phone_cell = ws.cell(row=2, column=4)
     assert phone_cell.value == "0336689440"
     assert phone_cell.number_format == "@"
     assert "ADDED" in ws.cell(row=2, column=6).value
+
+    expected_local = datetime.fromisoformat("2026-12-03T07:00:00+00:00").astimezone()
+    date_cell = ws.cell(row=2, column=8)
+    time_cell = ws.cell(row=2, column=9)
+    assert date_cell.value == expected_local.strftime("%d/%m/%Y")
+    assert time_cell.value == expected_local.strftime("%H:%M:%S")
+    assert date_cell.number_format == "@"
+    assert time_cell.number_format == "@"
     wb.close()
+
+
+def test_split_local_datetime_handles_utc_naive_and_blank():
+    utc_str = "2026-12-03T18:24:08+00:00"
+    expected = datetime.fromisoformat(utc_str).astimezone()
+    assert split_local_datetime(utc_str) == (
+        expected.strftime("%d/%m/%Y"),
+        expected.strftime("%H:%M:%S"),
+    )
+    assert split_local_datetime("2026-12-04T01:24:08") == ("04/12/2026", "01:24:08")
+    assert split_local_datetime("") == ("", "")
+    assert split_local_datetime("invalid") == ("invalid", "")

@@ -52,14 +52,32 @@ def test_gui_window_constructs_and_handles_events():
         app._handle_event(EvtBatchCountdown(remaining_sec=None))
         assert app.lbl_batch_countdown.cget("text") == ""
 
+        # Default unlimited daily quota + toggle behavior
+        defaults = AppConfig()
+        assert defaults.daily_cap_lookups == 0
+        assert defaults.cooldown_minutes == 15
+        assert defaults.recovery_check_minutes == 15
+        assert app.var_unlimited_cap.get() is True
+        assert app.var_daily_cap.get() == 0
+        app.var_unlimited_cap.set(False)
+        app._on_toggle_unlimited_cap()
+        assert app.var_daily_cap.get() > 0
+        app.var_unlimited_cap.set(True)
+        app._on_toggle_unlimited_cap()
+        assert app.var_daily_cap.get() == 0
+
         # Modify advanced settings and reset to defaults
         app.var_batch_size.set(99)
         app.var_cooldown_min.set(123)
+        app.var_daily_cap.set(500)
+        app._sync_daily_cap_ui()
+        assert app.var_unlimited_cap.get() is False
         app.var_canary.set("0912345678")
         app._apply_advanced_defaults()
-        defaults = AppConfig()
         assert app.var_batch_size.get() == defaults.add_batch_size
         assert app.var_cooldown_min.get() == defaults.cooldown_minutes
+        assert app.var_daily_cap.get() == 0
+        assert app.var_unlimited_cap.get() is True
         assert app.var_canary.get() == "0912345678"
     finally:
         root.destroy()

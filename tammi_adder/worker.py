@@ -41,6 +41,7 @@ from tammi_adder.events import (
 )
 from tammi_adder.excel_io import write_results_workbook
 from tammi_adder.paths import get_db_dir, get_logs_dir, get_profile_dir
+from tammi_adder.power import SleepGuard
 from tammi_adder.store import JobRecord, JobStore
 from tammi_adder.tammi_page import (
     SessionExpiredError,
@@ -50,6 +51,18 @@ from tammi_adder.tammi_page import (
 )
 
 logger = logging.getLogger(__name__)
+
+
+def next_recovery_delay_minutes(base_minutes: int, attempt: int) -> int:
+    """Compute adaptive throttle-recovery wait minutes (1x, 1x, 2x, 2x, 4x capped at 60)."""
+    if base_minutes <= 0:
+        return 0
+    max_delay = max(base_minutes, 60)
+    if attempt <= 2:
+        return base_minutes
+    if attempt <= 4:
+        return min(max_delay, base_minutes * 2)
+    return min(max_delay, base_minutes * 4)
 
 
 class WorkerThread(threading.Thread):
@@ -101,6 +114,7 @@ class WorkerThread(threading.Thread):
         self._lookups_today = 0
         self._lookups_day = date.today()
         self._quota_timestamps: deque[float] = deque()
+        self._sleep_guard = SleepGuard()
 
     # --- Public lifecycle ---
 
@@ -117,6 +131,7 @@ class WorkerThread(threading.Thread):
             logger.exception("Fatal error in worker thread: %s", exc)
             self._emit(EvtError(message=f"{strings_vi.BANNER_UI_ERROR} ({exc})"))
         finally:
+            self._sleep_guard.release()
             self._cleanup()
             logger.info("Worker thread exited.")
 
@@ -125,12 +140,23 @@ class WorkerThread(threading.Thread):
     def _emit(self, evt: Any) -> None:
         self.evt_queue.put(evt)
 
+    def _sync_sleep_guard(self) -> None:
+        """Keep Windows awake only during active execution or auto-recovery waiting."""
+        keep_awake = self.state == "RUNNING" or (
+            self.state == "PAUSED_THROTTLED" and self.config.auto_resume
+        )
+        if keep_awake:
+            self._sleep_guard.acquire()
+        else:
+            self._sleep_guard.release()
+
     def _set_state(self, new_state: str, detail: str = "") -> None:
         if self.state != new_state:
             logger.info("State transition: %s -> %s %s", self.state, new_state, detail)
             if self._store is not None and self._job is not None:
                 self._store.log_event(self._job.id, "INFO", "STATE", f"{self.state} -> {new_state} {detail}".strip())
         self.state = new_state
+        self._sync_sleep_guard()
         self._emit(EvtStateChanged(state=new_state, detail=detail))
 
     def _emit_stats(self) -> None:
@@ -176,6 +202,7 @@ class WorkerThread(threading.Thread):
 
         if isinstance(cmd, CmdUpdateConfig):
             self.config = cmd.config
+            self._sync_sleep_guard()
             if self._detector is not None:
                 self._detector = RateLimitDetector(
                     window_size=self.config.window_size,
@@ -233,7 +260,12 @@ class WorkerThread(threading.Thread):
                     kwargs["viewport"] = {"width": 1280, "height": 800}
                 else:
                     kwargs["no_viewport"] = True
-                    kwargs["args"] = ["--start-maximized"]
+                    kwargs["args"] = [
+                        "--start-maximized",
+                        "--disable-background-timer-throttling",
+                        "--disable-backgrounding-occluded-windows",
+                        "--disable-renderer-backgrounding",
+                    ]
                 if ch:
                     kwargs["channel"] = ch
                 self._context = self._pw.chromium.launch_persistent_context(**kwargs)
@@ -921,7 +953,7 @@ class WorkerThread(threading.Thread):
                     self._set_state("READY")
                     return False
                 if isinstance(cmd, (CmdRetryThrottle, CmdResume)):
-                    if self._run_canary_with_retry(self.config.canary_phone):
+                    if self._run_canary_once(self.config.canary_phone):
                         elapsed_min = (time.monotonic() - started_at) / 60.0
                         self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
                         self._emit(EvtBanner(level="none"))
@@ -936,8 +968,9 @@ class WorkerThread(threading.Thread):
                     )
             return False
 
-        # Auto-resume mode: initial cooldown then periodic recovery checks.
+        # Auto-resume mode: initial cooldown then periodic single-probe recovery checks with backoff.
         wait_seconds = max(1, int(self.config.cooldown_minutes * 60))
+        recovery_attempt = 0
         while not self._shutdown_requested:
             deadline = time.monotonic() + wait_seconds
             while time.monotonic() < deadline:
@@ -975,7 +1008,7 @@ class WorkerThread(threading.Thread):
                     self._handle_command(cmd)
 
             try:
-                ok = self._run_canary_with_retry(self.config.canary_phone)
+                ok = self._run_canary_once(self.config.canary_phone)
             except SessionExpiredError:
                 self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
                 self._set_state("PAUSED_ERROR", "Session expired during recovery")
@@ -994,11 +1027,16 @@ class WorkerThread(threading.Thread):
                 self._set_state("RUNNING")
                 return True
 
-            logger.info(
-                "Canary still throttled; next check in %d minutes.",
-                self.config.recovery_check_minutes,
+            recovery_attempt += 1
+            next_minutes = next_recovery_delay_minutes(
+                self.config.recovery_check_minutes, recovery_attempt
             )
-            wait_seconds = max(1, int(self.config.recovery_check_minutes * 60))
+            logger.info(
+                "Canary still throttled; next check in %d minutes (attempt %d).",
+                next_minutes,
+                recovery_attempt,
+            )
+            wait_seconds = max(1, int(next_minutes * 60))
 
         return False
 
