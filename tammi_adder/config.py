@@ -37,9 +37,7 @@ class AppConfig:
     min_hit_rate: float = 0.10
     miss_streak_trigger: int = 20
     cooldown_minutes: int = 15
-    recovery_check_minutes: int = 15
     auto_resume: bool = True
-    canary_phone: str = "0977374629"
 
     proactive_quota: ProactiveQuotaConfig = field(default_factory=ProactiveQuotaConfig)
     daily_cap_lookups: int = 0
@@ -93,11 +91,7 @@ class AppConfig:
             min_hit_rate=float(raw.get("min_hit_rate", defaults.min_hit_rate)),
             miss_streak_trigger=int(raw.get("miss_streak_trigger", defaults.miss_streak_trigger)),
             cooldown_minutes=int(raw.get("cooldown_minutes", defaults.cooldown_minutes)),
-            recovery_check_minutes=int(
-                raw.get("recovery_check_minutes", defaults.recovery_check_minutes)
-            ),
             auto_resume=bool(raw.get("auto_resume", defaults.auto_resume)),
-            canary_phone=str(raw.get("canary_phone", defaults.canary_phone)),
             proactive_quota=quota,
             daily_cap_lookups=int(raw.get("daily_cap_lookups", defaults.daily_cap_lookups)),
             preset=str(raw.get("preset", defaults.preset)),

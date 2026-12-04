@@ -23,11 +23,9 @@ from tammi_adder.events import (
     CmdShutdown,
     CmdStart,
     CmdStop,
-    CmdTestCanary,
     CmdUpdateConfig,
     EvtBanner,
     EvtBatchCountdown,
-    EvtCanaryResult,
     EvtError,
     EvtGroupConfirmed,
     EvtLogLine,
@@ -75,7 +73,6 @@ class TammiAdderApp:
         self.current_inspection: SheetInspection | None = None
         self.current_summary: PhoneBatchSummary | None = None
         self.results_path: Path | None = None
-        self._canary_failed_at_start = False
 
         self._build_ui()
         if initial_logs:
@@ -252,12 +249,12 @@ class TammiAdderApp:
         )
 
     def _build_settings_tab(self) -> None:
-        # Presets + Canary
-        top_box = ttk.LabelFrame(self.tab_settings, text="Chế độ tốc độ & Số mẫu (Canary)", padding=10)
+        # Presets
+        top_box = ttk.LabelFrame(self.tab_settings, text="Chế độ tốc độ", padding=10)
         top_box.pack(fill="x", pady=(0, 8))
 
         preset_row = ttk.Frame(top_box)
-        preset_row.pack(fill="x", pady=(0, 8))
+        preset_row.pack(fill="x")
         ttk.Label(preset_row, text="Cấu hình nhanh:").pack(side="left", padx=(0, 8))
         self.var_preset = tk.StringVar(value=self.config.preset)
         for key, label in strings_vi.PRESET_LABELS.items():
@@ -268,21 +265,6 @@ class TammiAdderApp:
                 variable=self.var_preset,
                 command=lambda k=key: self._on_select_preset(k),
             ).pack(side="left", padx=(0, 12))
-
-        canary_row = ttk.Frame(top_box)
-        canary_row.pack(fill="x")
-        ttk.Label(canary_row, text="Số mẫu (Canary):").pack(side="left", padx=(0, 6))
-        self.var_canary = tk.StringVar(value=self.config.canary_phone)
-        ttk.Entry(canary_row, textvariable=self.var_canary, width=18).pack(side="left", padx=(0, 8))
-        ttk.Button(canary_row, text=strings_vi.BTN_TEST_CANARY, command=self._on_test_canary).pack(
-            side="left", padx=(0, 10)
-        )
-        ttk.Label(
-            canary_row,
-            text="Số chắc chắn có tài khoản Tammi, dùng để kiểm tra tìm kiếm có bị chặn ngầm không.",
-            foreground="#4b5563",
-            font=("Segoe UI", 8),
-        ).pack(side="left", fill="x", expand=True)
 
         # Collapsible Advanced section
         adv_toggle_row = ttk.Frame(self.tab_settings)
@@ -308,7 +290,6 @@ class TammiAdderApp:
         self.var_min_hit_rate = tk.DoubleVar(value=self.config.min_hit_rate)
         self.var_miss_streak = tk.IntVar(value=self.config.miss_streak_trigger)
         self.var_cooldown_min = tk.IntVar(value=self.config.cooldown_minutes)
-        self.var_recovery_min = tk.IntVar(value=self.config.recovery_check_minutes)
         self.var_auto_resume = tk.BooleanVar(value=self.config.auto_resume)
         self.var_pq_enabled = tk.BooleanVar(value=self.config.proactive_quota.enabled)
         self.var_pq_max = tk.IntVar(value=self.config.proactive_quota.max_lookups)
@@ -365,25 +346,19 @@ class TammiAdderApp:
                 "Ngưỡng tỉ lệ tìm thấy tối thiểu (0..1):",
                 self.var_min_hit_rate,
                 None,
-                "Dưới mức này (0.10 = 10%) khi đủ cửa sổ sẽ gọi Canary kiểm tra.",
+                "Dưới mức này (0.10 = 10%) khi đủ cửa sổ sẽ tạm nghỉ chờ phục hồi.",
             ),
             (
-                "Số lượt không thấy liên tiếp kích hoạt kiểm tra:",
+                "Số lượt không thấy liên tiếp tạm nghỉ:",
                 self.var_miss_streak,
                 None,
-                "Trượt liên tiếp từng này số sẽ gọi Canary kiểm tra bị chặn hay chưa.",
+                "Trượt liên tiếp từng này số sẽ tạm nghỉ chờ phục hồi (tự giãn dần nếu tiếp tục trượt).",
             ),
             (
-                "Thời gian nghỉ khi nghi giới hạn (phút):",
+                "Thời gian nghỉ lần đầu (phút):",
                 self.var_cooldown_min,
                 None,
-                "Thời gian tạm dừng chờ hồi phục nếu Canary xác nhận bị giới hạn.",
-            ),
-            (
-                "Chu kỳ kiểm tra lại sau nghỉ (phút):",
-                self.var_recovery_min,
-                None,
-                "Nếu hết nghỉ mà vẫn bị chặn, thử 1 lần rồi tự giãn dần (1x → 2x → 4x, tối đa 60 phút).",
+                "Thời gian nghỉ lần đầu khi nghi giới hạn (tự giãn 1x → 2x → 4x tối đa 60 phút nếu vẫn trượt).",
             ),
             (
                 "Giới hạn lượt quét trong ngày:",
@@ -431,7 +406,7 @@ class TammiAdderApp:
         next_r = len(fields)
         ttk.Checkbutton(
             self.adv_frame,
-            text="Tự động chạy tiếp sau thời gian nghỉ khi Canary hoạt động lại",
+            text="Tự động chạy tiếp sau khi hết thời gian nghỉ",
             variable=self.var_auto_resume,
         ).grid(row=next_r, column=0, columnspan=4, sticky="w", pady=3)
         ttk.Checkbutton(
@@ -461,7 +436,7 @@ class TammiAdderApp:
         self.btn_reset_defaults.grid(row=next_r + 3, column=0, sticky="w", pady=(8, 2))
         ttk.Label(
             self.adv_frame,
-            text="Đưa toàn bộ thông số nâng cao về mặc định ban đầu (giữ nguyên Số mẫu Canary).",
+            text="Đưa toàn bộ thông số nâng cao về mặc định ban đầu.",
             foreground="#4b5563",
             font=("Segoe UI", 8),
         ).grid(row=next_r + 3, column=1, columnspan=3, sticky="w", padx=(6, 0), pady=(8, 2))
@@ -584,17 +559,7 @@ class TammiAdderApp:
         self.cmd_queue.put(CmdConfirmGroup())
 
     def _on_start(self) -> None:
-        if self._canary_failed_at_start:
-            proceed = messagebox.askyesno(
-                "Xác nhận tiếp tục",
-                "Số mẫu (Canary) vừa kiểm tra thất bại. Bạn có chắc chắn muốn bỏ qua kiểm tra Canary đầu vào và tiếp tục chạy?",
-            )
-            if not proceed:
-                return
-            self._canary_failed_at_start = False
-            self.cmd_queue.put(CmdStart(skip_initial_canary=True))
-            return
-        self.cmd_queue.put(CmdStart(skip_initial_canary=False))
+        self.cmd_queue.put(CmdStart())
 
     def _on_pause(self) -> None:
         self.cmd_queue.put(CmdPause())
@@ -608,17 +573,6 @@ class TammiAdderApp:
     def _on_banner_action(self) -> None:
         if self._banner_action_mode == "retry":
             self.cmd_queue.put(CmdRetryThrottle())
-        elif self._banner_action_mode == "confirm_canary":
-            self._canary_failed_at_start = False
-            self._show_banner("none", "")
-            self.cmd_queue.put(CmdStart(skip_initial_canary=True))
-
-    def _on_test_canary(self) -> None:
-        phone = self.var_canary.get().strip()
-        if not phone:
-            messagebox.showwarning("Thiếu số mẫu", "Vui lòng nhập số điện thoại Canary.")
-            return
-        self.cmd_queue.put(CmdTestCanary(canary_phone=phone))
 
     def _on_select_preset(self, preset_key: str) -> None:
         values = PRESETS[preset_key]
@@ -688,7 +642,6 @@ class TammiAdderApp:
         self.var_min_hit_rate.set(defaults.min_hit_rate)
         self.var_miss_streak.set(defaults.miss_streak_trigger)
         self.var_cooldown_min.set(defaults.cooldown_minutes)
-        self.var_recovery_min.set(defaults.recovery_check_minutes)
         self.var_auto_resume.set(defaults.auto_resume)
         self.var_pq_enabled.set(defaults.proactive_quota.enabled)
         self.var_pq_max.set(defaults.proactive_quota.max_lookups)
@@ -710,7 +663,6 @@ class TammiAdderApp:
     def _save_current_settings(self, *, show_notice: bool = True) -> None:
         try:
             self.config.preset = self.var_preset.get()
-            self.config.canary_phone = self.var_canary.get().strip()
             self.config.lookup_delay_sec = (float(self.var_lookup_min.get()), float(self.var_lookup_max.get()))
             self.config.typing_delay_ms = (int(self.var_type_min.get()), int(self.var_type_max.get()))
             self.config.empty_confirm_ms = int(self.var_empty_ms.get())
@@ -721,7 +673,6 @@ class TammiAdderApp:
             self.config.min_hit_rate = float(self.var_min_hit_rate.get())
             self.config.miss_streak_trigger = int(self.var_miss_streak.get())
             self.config.cooldown_minutes = int(self.var_cooldown_min.get())
-            self.config.recovery_check_minutes = int(self.var_recovery_min.get())
             self.config.auto_resume = bool(self.var_auto_resume.get())
             self.config.proactive_quota.enabled = bool(self.var_pq_enabled.get())
             self.config.proactive_quota.max_lookups = int(self.var_pq_max.get())
@@ -809,15 +760,6 @@ class TammiAdderApp:
             else:
                 messagebox.showwarning("Chưa xác nhận được nhóm", evt.error)
             self._refresh_button_states()
-
-        elif isinstance(evt, EvtCanaryResult):
-            if not evt.during_run:
-                if evt.ok:
-                    self._canary_failed_at_start = False
-                    messagebox.showinfo("Kiểm tra Canary", evt.message)
-                else:
-                    self._canary_failed_at_start = True
-                    self._show_banner("amber", evt.message, action_mode="confirm_canary", action_text="Vẫn chạy")
 
         elif isinstance(evt, EvtStatsUpdated):
             c = evt.counts

@@ -20,4 +20,4 @@ python -m venv .venv
 build.bat
 ```
 
-Outputs `dist\TammiAdder\TammiAdder.exe` and `dist\TammiAdder.zip`.
+Outputs `dist\TammiAdder\TammiAdder.exe` and `dist\TammiAdder_v1.1_updated.zip`.

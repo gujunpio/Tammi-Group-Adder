@@ -1,17 +1,17 @@
-# Hướng dẫn sử dụng Tammi Group Adder
+# Hướng dẫn sử dụng Tammi Group Adder (Version 1.1 Updated)
 
-Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm chat Tammi (`https://tammi.vn/chat`), tự động gom nhóm theo lô và phát hiện giới hạn tìm kiếm ngầm của Tammi.
+Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm chat Tammi (`https://tammi.vn/chat`), tự động gom nhóm theo lô và tự động tạm nghỉ khi gặp giới hạn tìm kiếm.
 
 ---
 
 ## 1. Cài đặt nhanh trên máy khác (không cần cài Python)
 
 1. **Điều kiện máy tính:** Windows 10 hoặc Windows 11, đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
-2. **Tải & giải nén:** Chép file **`TammiAdder.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
+2. **Tải & giải nén:** Chép file **`TammiAdder_v1.1_updated.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
 3. **Mở phần mềm:** Mở thư mục vừa giải nén và nhấp đúp **`TammiAdder.exe`** (nhớ giữ nguyên cả thư mục `_internal` đi kèm cạnh file `.exe`, không tách riêng file `.exe` ra ngoài).
 4. **Cài đặt lần đầu trên máy mới:**
    - Nhấn **"Mở trình duyệt Tammi"** → tự đăng nhập tài khoản Tammi của máy đó (QR/OTP) 1 lần duy nhất; từ lần sau tool tự nhớ đăng nhập.
-   - Mở tab **Cài đặt** → kiểm tra **Số mẫu (Canary)** (nên đặt 1 SĐT chắc chắn có tài khoản Tammi và đã ở trong nhóm hoặc bạn quen biết) → bấm **Kiểm tra số mẫu (Canary)** rồi bấm **Lưu cài đặt**.
+   - Mở tab **Cài đặt** nếu muốn chỉnh tốc độ hoặc giới hạn (mặc định là **Cân bằng** và **Không giới hạn lượt quét**).
 5. **Cập nhật phiên bản mới:** Chỉ cần giải nén đè vào thư mục chương trình cũ (`D:\TammiAdder\`); toàn bộ phiên đăng nhập, cài đặt và tiến độ đã chạy nằm riêng ở `%LOCALAPPDATA%\TammiAdder` nên không bị mất.
 
 ### Lưu ý cảnh báo Windows SmartScreen lần đầu chạy
@@ -41,7 +41,7 @@ Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng 
    - Quay lại app và nhấn **"Xác nhận nhóm"** để kiểm tra tên nhóm và số thành viên hiện tại.
 
 4. **Chạy & Theo dõi:**
-   - Nhấn **"Bắt đầu"** để tool kiểm tra số mẫu (Canary) rồi tự động chạy.
+   - Nhấn **"Bắt đầu"** để tool tự động quét và thêm thành viên.
    - Bạn có thể nhấn **"Tạm dừng"** (dừng an toàn sau lượt hiện tại), **"Tiếp tục"**, hoặc **"Dừng"**.
    - Nhấn **"Mở file kết quả"** để xem file `Results_<tenfile>_<sheet>_<ngaygio>.xlsx` (được tự động cập nhật định kỳ mỗi ~50 số và khi dừng).
 
@@ -49,15 +49,14 @@ Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng 
 
 ---
 
-## 3. Hiểu các cảnh báo & giới hạn tìm kiếm
+## 3. Hiểu các cảnh báo & tạm nghỉ khi trượt liên tiếp
 
-Tammi không hiện thông báo lỗi khi bạn tìm kiếm quá nhiều, mà có thể âm thầm trả về *"Không tìm thấy kết quả"* trong một khoảng thời gian (từ vài chục phút tới qua ngày mới).
+Tammi không hiện thông báo lỗi khi bạn tìm kiếm quá nhiều, mà có thể âm thầm trả về *"Không tìm thấy kết quả"* (hoặc do danh sách có nhiều số cá nhân ẩn tìm kiếm).
 
-- **Biểu ngữ màu vàng (Tỉ lệ tìm thấy thấp):** Tool đã thử lại bằng số mẫu (Canary) và thấy tìm kiếm vẫn hoạt động bình thường — danh sách đoạn đó chỉ ít tài khoản Tammi, tool vẫn chạy tiếp.
-- **Biểu ngữ màu đỏ (Nghi bị giới hạn tìm kiếm):** Số mẫu cũng không ra kết quả. Tool sẽ:
+- **Biểu ngữ màu đỏ (Phát hiện không tìm thấy liên tiếp bất thường):** Khi gặp số lượt trượt liên tiếp hoặc tỉ lệ tìm thấy thấp hơn ngưỡng cài đặt, tool sẽ:
   1. Lưu/thêm nốt những người đã tick hợp lệ,
-  2. Đánh dấu các số vừa quét trượt gần nhất thành **`RECHECK`** để quét lại sau khi hồi phục,
-  3. Tự nghỉ lần đầu theo thời gian cài đặt (mặc định **`15` phút**) có đồng hồ đếm ngược, sau đó thử lại 1 lần bằng số mẫu và tự giãn chu kỳ (`15 → 15 → 30 → 30 → 60` phút) nếu Tammi vẫn khóa dài (tránh gửi quá nhiều lượt kiểm tra vô ích). Bạn cũng có thể bấm **`Thử lại`** bất cứ lúc nào.
+  2. Đánh dấu các số vừa trượt gần nhất (tối đa quét lại 1 lần) thành **`RECHECK`** để quét lại sau khi nghỉ (tránh lặp vô hạn với các số thật sự không tìm thấy),
+  3. Tự nghỉ lần đầu theo thời gian cài đặt (mặc định **`15` phút**) có đồng hồ đếm ngược rồi tự chạy tiếp; nếu ngay sau đó lại trượt tiếp không có kết quả, thời gian nghỉ tự giãn dần (`15 → 15 → 30 → 30 → 60` phút). Bạn cũng có thể bấm **`Chạy tiếp`** bất cứ lúc nào.
 - **Biểu ngữ màu đỏ (Lỗi xác minh hoặc hết phiên đăng nhập):** Tool dừng hẳn và **không tự bấm Thêm lại** để tránh thêm trùng hoặc sai lệch. Hãy kiểm tra Chrome và thư mục log trước khi nhấn **"Tiếp tục"**.
 
 ---

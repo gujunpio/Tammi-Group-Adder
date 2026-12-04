@@ -16,21 +16,19 @@ class DetectorDecision:
 
 
 @dataclass
-class CanaryResolution:
-    """Outcome of running the canary check after suspicion or during recovery."""
+class SuspicionResolution:
+    """Outcome of resolving a low-hit-rate / miss-streak suspicion."""
 
-    healthy: bool
-    confirmed_no_account: list[str] = field(default_factory=list)
-    recheck_phones: list[str] = field(default_factory=list)
+    throttled: bool
+    affected_phones: list[str] = field(default_factory=list)
     lookups_before_throttle: int = 0
 
 
 class RateLimitDetector:
-    """Tracks lookup outcomes and signals when a canary check is required.
+    """Tracks lookup outcomes and signals when a potential throttle cooldown is needed.
 
     - A *hit* means Tammi returned a result row (including ALREADY_MEMBER).
     - A *miss* means Tammi returned "Không tìm thấy kết quả".
-    - Canary lookups are NEVER fed into ``record_lookup``.
     """
 
     def __init__(
@@ -84,7 +82,7 @@ class RateLimitDetector:
         return sum(1 for hit in self._eval_window if hit) / len(self._eval_window)
 
     def record_lookup(self, phone: str, hit: bool) -> DetectorDecision:
-        """Record a non-canary lookup result and check the suspicion rule."""
+        """Record a lookup result and check the suspicion rule."""
         self._eval_window.append(hit)
         self._display_window.append(hit)
         self.lookups_since_last_throttle += 1
@@ -115,24 +113,20 @@ class RateLimitDetector:
 
         return DetectorDecision(suspect=False)
 
-    def resolve_canary(self, canary_passed: bool) -> CanaryResolution:
-        """Resolve unconfirmed misses and detector counters after a canary check."""
-        if canary_passed:
-            confirmed = list(self.unconfirmed_misses)
-            self.unconfirmed_misses.clear()
-            self.miss_streak = 0
-            self._eval_window.clear()
-            return CanaryResolution(healthy=True, confirmed_no_account=confirmed)
-
-        recheck = list(self.unconfirmed_misses)
+    def resolve_suspicion(self, *, throttled: bool = True) -> SuspicionResolution:
+        """Reset streak/eval window and return unconfirmed misses after suspicion fires."""
+        affected = list(self.unconfirmed_misses)
         self.unconfirmed_misses.clear()
         self.miss_streak = 0
         self._eval_window.clear()
+        if not throttled:
+            return SuspicionResolution(throttled=False, affected_phones=affected)
+
         count = self.lookups_since_last_throttle
         self.lookups_since_last_throttle = 0
-        return CanaryResolution(
-            healthy=False,
-            recheck_phones=recheck,
+        return SuspicionResolution(
+            throttled=True,
+            affected_phones=affected,
             lookups_before_throttle=count,
         )
 

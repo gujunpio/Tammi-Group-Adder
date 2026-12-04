@@ -84,6 +84,7 @@
     const throttleAfter = Number(params.get("throttleAfter") ?? "0"); // 0 = disabled
     const throttleDurationMs = Number(params.get("throttleDurationMs") ?? "60000");
     const verifyMismatch = params.get("verifyMismatch") === "1";
+    const populatedContacts = params.get("populatedContacts") === "1";
     let isLoggedOut = params.get("loggedOut") === "1";
 
     // Default test directory; tests may override via window.__MOCK_DIRECTORY__
@@ -259,11 +260,52 @@
     function renderResultsArea() {
       const host = document.getElementById("mock-results-host");
       if (!host) return;
-      if (!currentResult) {
-        host.innerHTML = "";
-        return;
-      }
-      if (currentResult.loading) {
+      if (!currentResult || currentResult.loading) {
+        if (populatedContacts) {
+          let rowsHtml = `
+            <div class="app-virtual-scroll-row" data-index="0">
+              <h3 class="text-text-tertiary font-semibold mt-2 mb-1 flex justify-between ng-star-inserted"> Trò chuyện gần đây </h3>
+            </div>
+            <div class="app-virtual-scroll-row" data-index="1">
+              <div class="flex items-center gap-4 rounded-xl app-card">
+                <div class="flex flex-col min-w-0">
+                  <div class="flex items-center gap-2"><p class="owner-name font-semibold text-base truncate"> 0358 955 758 </p></div>
+                  <span class="text-text-secondary text-sm truncate">~ TRẦN TIẾN ĐẠT</span>
+                </div>
+                <div nz-checkbox="" class="ant-checkbox-wrapper shrink-0"><span class="ant-checkbox"><input type="checkbox" class="ant-checkbox-input" /></span></div>
+              </div>
+            </div>
+            <div class="app-virtual-scroll-row" data-index="2">
+              <div class="flex items-center gap-4 rounded-xl app-card">
+                <div class="flex flex-col min-w-0">
+                  <div class="flex items-center gap-2"><p class="owner-name font-semibold text-base truncate"> Hoàng Trung </p><span>Chủ sở hữu</span></div>
+                </div>
+                <div nz-checkbox="" class="ant-checkbox-wrapper shrink-0"><span class="ant-checkbox"><input type="checkbox" class="ant-checkbox-input" /></span></div>
+              </div>
+            </div>
+            <div class="app-virtual-scroll-row" data-index="3">
+              <h3 class="text-text-tertiary font-semibold mt-2 mb-1 flex justify-between ng-star-inserted"> Danh sách liên hệ </h3>
+            </div>
+          `;
+          for (let i = 0; i < 30; i++) {
+            rowsHtml += `
+              <div class="app-virtual-scroll-row" data-index="${4 + i}">
+                <div class="flex items-center gap-4 rounded-xl app-card">
+                  <div class="flex flex-col min-w-0">
+                    <div class="flex items-center gap-2"><p class="owner-name font-semibold text-base truncate"> Anh Liên Hệ ${i + 1} </p></div>
+                  </div>
+                  <div nz-checkbox="" class="ant-checkbox-wrapper shrink-0"><span class="ant-checkbox"><input type="checkbox" class="ant-checkbox-input" /></span></div>
+                </div>
+              </div>
+            `;
+          }
+          host.innerHTML = `<app-virtual-scroll><div class="app-virtual-scroll-viewport"><div class="app-virtual-scroll-inner">${rowsHtml}</div></div></app-virtual-scroll>`;
+          return;
+        }
+        if (!currentResult) {
+          host.innerHTML = "";
+          return;
+        }
         host.innerHTML = `<div class="loading-indicator" style="padding:20px;color:#888;">Đang tìm kiếm...</div>`;
         return;
       }

@@ -28,11 +28,9 @@ from tammi_adder.events import (
     CmdShutdown,
     CmdStart,
     CmdStop,
-    CmdTestCanary,
     CmdUpdateConfig,
     EvtBanner,
     EvtBatchCountdown,
-    EvtCanaryResult,
     EvtError,
     EvtGroupConfirmed,
     EvtLoginStatus,
@@ -76,7 +74,6 @@ class WorkerThread(threading.Thread):
         *,
         data_dir: Path | str | None = None,
         headless: bool = False,
-        canary_retry_delay_sec: float = 5.0,
         export_every_n: int = 50,
     ) -> None:
         super().__init__(name="TammiWorker", daemon=True)
@@ -85,7 +82,6 @@ class WorkerThread(threading.Thread):
         self.config = config
         self.data_dir = Path(data_dir) if data_dir is not None else None
         self.headless = headless
-        self.canary_retry_delay_sec = canary_retry_delay_sec
         self.export_every_n = export_every_n
 
         self.logs_dir = get_logs_dir(self.data_dir)
@@ -114,6 +110,7 @@ class WorkerThread(threading.Thread):
         self._lookups_today = 0
         self._lookups_day = date.today()
         self._quota_timestamps: deque[float] = deque()
+        self._consecutive_cooldowns = 0
         self._sleep_guard = SleepGuard()
 
     # --- Public lifecycle ---
@@ -219,12 +216,10 @@ class WorkerThread(threading.Thread):
             self._cmd_check_login()
         elif isinstance(cmd, CmdConfirmGroup):
             self._cmd_confirm_group()
-        elif isinstance(cmd, CmdTestCanary):
-            self._cmd_test_canary(cmd.canary_phone)
         elif isinstance(cmd, CmdLoadJob):
             self._cmd_load_job(cmd)
         elif isinstance(cmd, CmdStart):
-            self._cmd_start(skip_initial_canary=cmd.skip_initial_canary)
+            self._cmd_start()
         elif isinstance(cmd, CmdResume):
             self._cmd_resume()
         elif isinstance(cmd, CmdStop):
@@ -369,6 +364,7 @@ class WorkerThread(threading.Thread):
             miss_streak_trigger=self.config.miss_streak_trigger,
         )
         self._selected_phones.clear()
+        self._consecutive_cooldowns = 0
         self._current_source_row = None
         self._current_stt = ""
         logger.info("Loaded job id=%d (created=%s, db=%s)", self._job.id, created, db_path)
@@ -376,74 +372,12 @@ class WorkerThread(threading.Thread):
         if self._driver is not None and self._driver.is_logged_in(timeout_ms=1000):
             self._set_state("READY")
 
-    def _run_canary_once(self, phone: str) -> bool:
-        """Execute a canary lookup (does NOT feed into RateLimitDetector stats)."""
-        assert self._driver is not None
-        outcome = self._driver.lookup(
-            phone,
-            typing_delay_ms=self.config.typing_delay_ms,
-            empty_confirm_ms=self.config.empty_confirm_ms,
-            timeout_sec=self.config.lookup_timeout_sec,
-        )
-        logger.info("Canary lookup (%s) -> %s", phone, outcome.status)
-        return outcome.status in ("TICKABLE", "ALREADY_MEMBER")
-
-    def _run_canary_with_retry(self, phone: str) -> bool:
-        """Run canary check, retrying once after ~5s if the first attempt misses."""
-        if self._run_canary_once(phone):
-            return True
-        if not self._interruptible_sleep(self.canary_retry_delay_sec):
-            return False
-        return self._run_canary_once(phone)
-
-    def _cmd_test_canary(self, phone: str) -> None:
-        if self._driver is None:
-            self._emit(EvtCanaryResult(ok=False, message="Trình duyệt chưa được mở."))
-            return
-        try:
-            ok = self._run_canary_once(phone)
-            msg = (
-                f"Số mẫu {phone} tìm thấy kết quả bình thường."
-                if ok
-                else strings_vi.BANNER_CANARY_START_FAILED
-            )
-            self._emit(EvtCanaryResult(ok=ok, message=msg, during_run=False))
-        except SessionExpiredError:
-            self._emit(EvtCanaryResult(ok=False, message=strings_vi.BANNER_SESSION_EXPIRED))
-        except Exception as exc:  # noqa: BLE001
-            logger.exception("Canary test error: %s", exc)
-            self._emit(EvtCanaryResult(ok=False, message=str(exc)))
-
     # --- Main execution flow ---
 
-    def _cmd_start(self, *, skip_initial_canary: bool) -> None:
+    def _cmd_start(self) -> None:
         if self._driver is None or self._store is None or self._job is None:
             self._emit(EvtError(message="Vui lòng mở Tammi, chọn file Excel và xác nhận nhóm trước."))
             return
-
-        if not skip_initial_canary:
-            try:
-                ok = self._run_canary_with_retry(self.config.canary_phone)
-            except SessionExpiredError:
-                self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
-                self._set_state("PAUSED_ERROR", "Session expired")
-                return
-            except Exception as exc:  # noqa: BLE001
-                capture_failure_artifacts(self._page, self.logs_dir, "initial_canary_error")  # type: ignore[arg-type]
-                self._emit(EvtBanner(level="red", message=f"{strings_vi.BANNER_UI_ERROR} ({exc})"))
-                self._set_state("PAUSED_ERROR", str(exc))
-                return
-
-            if not ok:
-                self._emit(EvtBanner(level="amber", message=strings_vi.BANNER_CANARY_START_FAILED))
-                self._emit(
-                    EvtCanaryResult(
-                        ok=False,
-                        message=strings_vi.BANNER_CANARY_START_FAILED,
-                        during_run=False,
-                    )
-                )
-                return
 
         self._emit(EvtBanner(level="none"))
         self._run_loop()
@@ -766,11 +700,13 @@ class WorkerThread(threading.Thread):
                     increment_attempts=True,
                 )
                 self._selected_phones.append(phone_rec.phone)
+                self._consecutive_cooldowns = 0
                 decision = self._detector.record_lookup(phone_rec.phone, hit=True)
                 if decision.confirmed_no_account:
                     self._store.bulk_update_status(self._job.id, decision.confirmed_no_account, "NO_ACCOUNT")
 
             elif outcome.status == "ALREADY_MEMBER":
+                self._consecutive_cooldowns = 0
                 self._store.update_phone_status(
                     self._job.id,
                     phone_rec.phone,
@@ -783,6 +719,7 @@ class WorkerThread(threading.Thread):
                     self._store.bulk_update_status(self._job.id, decision.confirmed_no_account, "NO_ACCOUNT")
 
             elif outcome.status == "UNKNOWN":
+                self._consecutive_cooldowns = 0
                 self._store.update_phone_status(
                     self._job.id,
                     phone_rec.phone,
@@ -812,65 +749,56 @@ class WorkerThread(threading.Thread):
                 f"{self._detector.rolling_hit_rate:.0%}" if self._detector.rolling_hit_rate is not None else "n/a",
             )
 
-            # Check detector suspicion
+            # Check detector suspicion (cooldown without canary lookup)
             if decision.suspect:
                 logger.warning("Detector suspicion fired: %s", decision.reason)
-                try:
-                    canary_ok = self._run_canary_with_retry(self.config.canary_phone)
-                except SessionExpiredError:
-                    self._store.reset_selected_to_pending(self._job.id)
-                    self._selected_phones.clear()
-                    self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
-                    self._set_state("PAUSED_ERROR", "Session expired during canary")
-                    break
-                except Exception as exc:  # noqa: BLE001
-                    capture_failure_artifacts(self._page, self.logs_dir, "canary_exception")  # type: ignore[arg-type]
-                    self._store.reset_selected_to_pending(self._job.id)
-                    self._selected_phones.clear()
-                    self._emit(EvtBanner(level="red", message=strings_vi.BANNER_UI_ERROR))
-                    self._set_state("PAUSED_ERROR", str(exc))
-                    break
-
-                resolution = self._detector.resolve_canary(canary_ok)
-                if resolution.healthy:
-                    if resolution.confirmed_no_account:
-                        self._store.bulk_update_status(
-                            self._job.id, resolution.confirmed_no_account, "NO_ACCOUNT"
-                        )
-                    logger.info("Canary PASSED; continuing with amber low-hit-rate banner.")
-                    self._emit(EvtBanner(level="amber", message=strings_vi.BANNER_LOW_HIT_RATE))
-                else:
-                    logger.warning(
-                        "Canary FAILED after %d lookups; marking %d phones RECHECK.",
-                        resolution.lookups_before_throttle,
-                        len(resolution.recheck_phones),
+                resolution = self._detector.resolve_suspicion(throttled=True)
+                attempts_map = self._store.get_phone_attempts(
+                    self._job.id, resolution.affected_phones
+                )
+                recheck_phones = [
+                    p for p in resolution.affected_phones if attempts_map.get(p, 1) < 2
+                ]
+                confirmed_no_account = [
+                    p for p in resolution.affected_phones if attempts_map.get(p, 1) >= 2
+                ]
+                logger.warning(
+                    "Suspicion after %d lookups; marking %d RECHECK and %d NO_ACCOUNT.",
+                    resolution.lookups_before_throttle,
+                    len(recheck_phones),
+                    len(confirmed_no_account),
+                )
+                if recheck_phones:
+                    self._store.bulk_update_status(
+                        self._job.id,
+                        recheck_phones,
+                        "RECHECK",
+                        note="Suspected rate-limit false miss",
                     )
-                    if resolution.recheck_phones:
-                        self._store.bulk_update_status(
-                            self._job.id,
-                            resolution.recheck_phones,
-                            "RECHECK",
-                            note="Suspected rate-limit false miss",
-                        )
-                    throttle_id = self._store.record_throttle_event(
-                        self._job.id, resolution.lookups_before_throttle
+                if confirmed_no_account:
+                    self._store.bulk_update_status(
+                        self._job.id,
+                        confirmed_no_account,
+                        "NO_ACCOUNT",
                     )
-                    # Best effort commit any already-selected people before closing modal.
-                    if self._selected_phones:
-                        if not self._commit_current_batch():
-                            break
-                    try:
-                        self._driver.close_modal()
-                    except Exception:  # noqa: BLE001
-                        pass
-
-                    self._export_results()
-                    self._emit_stats()
-                    resumed = self._handle_throttled_cooldown(throttle_id)
-                    if not resumed:
+                throttle_id = self._store.record_throttle_event(
+                    self._job.id, resolution.lookups_before_throttle
+                )
+                # Best effort commit any already-selected people before closing modal.
+                if self._selected_phones:
+                    if not self._commit_current_batch():
                         break
-                    # Loop continues directly into RUNNING with RECHECK phones first.
-                    continue
+                try:
+                    self._driver.close_modal()
+                except Exception:  # noqa: BLE001
+                    pass
+
+                self._export_results()
+                self._emit_stats()
+                resumed = self._handle_throttled_cooldown(throttle_id)
+                if not resumed:
+                    break
+                continue
 
             # Check batch commit
             if self._selected_phones and (
@@ -924,7 +852,7 @@ class WorkerThread(threading.Thread):
                 self._emit_stats()
 
     def _handle_throttled_cooldown(self, throttle_id: int) -> bool:
-        """Wait out cooldown and recover via canary. Returns True to resume RUNNING."""
+        """Wait out cooldown (with adaptive backoff) and resume RUNNING directly."""
         assert self._store is not None
         assert self._job is not None
         assert self._driver is not None
@@ -953,92 +881,70 @@ class WorkerThread(threading.Thread):
                     self._set_state("READY")
                     return False
                 if isinstance(cmd, (CmdRetryThrottle, CmdResume)):
-                    if self._run_canary_once(self.config.canary_phone):
-                        elapsed_min = (time.monotonic() - started_at) / 60.0
-                        self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
-                        self._emit(EvtBanner(level="none"))
-                        self._set_state("RUNNING")
-                        return True
-                    self._emit(
-                        EvtBanner(
-                            level="red",
-                            message=strings_vi.BANNER_THROTTLED_MANUAL,
-                            manual_retry=True,
-                        )
-                    )
-            return False
-
-        # Auto-resume mode: initial cooldown then periodic single-probe recovery checks with backoff.
-        wait_seconds = max(1, int(self.config.cooldown_minutes * 60))
-        recovery_attempt = 0
-        while not self._shutdown_requested:
-            deadline = time.monotonic() + wait_seconds
-            while time.monotonic() < deadline:
-                remaining = int(max(0, deadline - time.monotonic()))
-                mins, secs = divmod(remaining, 60)
-                self._emit(
-                    EvtBanner(
-                        level="red",
-                        message=strings_vi.BANNER_THROTTLED.format(
-                            minutes=max(1, (remaining + 59) // 60),
-                            countdown=f"{mins:02d}:{secs:02d}",
-                        ),
-                        countdown_sec=remaining,
-                        manual_retry=True,
-                    )
-                )
-                try:
-                    cmd = self.cmd_queue.get(timeout=min(1.0, max(0.05, deadline - time.monotonic())))
-                except queue.Empty:
-                    continue
-
-                if isinstance(cmd, CmdShutdown):
-                    self._shutdown_requested = True
-                    return False
-                if isinstance(cmd, CmdStop):
-                    self._stop_requested = True
-                    self._set_state("READY")
-                    return False
-                if isinstance(cmd, CmdPause):
-                    self._set_state("PAUSED_USER")
-                    return False
-                if isinstance(cmd, CmdRetryThrottle):
-                    break
+                    elapsed_min = (time.monotonic() - started_at) / 60.0
+                    self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
+                    self._emit(EvtBanner(level="none"))
+                    self._set_state("RUNNING")
+                    return True
                 if isinstance(cmd, CmdUpdateConfig):
                     self._handle_command(cmd)
+            return False
 
+        self._consecutive_cooldowns += 1
+        cooldown_min = next_recovery_delay_minutes(
+            self.config.cooldown_minutes, self._consecutive_cooldowns
+        )
+        wait_seconds = max(1, int(cooldown_min * 60))
+        logger.info(
+            "Starting throttle cooldown for %d minutes (consecutive=%d).",
+            cooldown_min,
+            self._consecutive_cooldowns,
+        )
+
+        deadline = time.monotonic() + wait_seconds
+        while not self._shutdown_requested and time.monotonic() < deadline:
+            remaining = int(max(0, deadline - time.monotonic()))
+            mins, secs = divmod(remaining, 60)
+            self._emit(
+                EvtBanner(
+                    level="red",
+                    message=strings_vi.BANNER_THROTTLED.format(
+                        minutes=max(1, (remaining + 59) // 60),
+                        countdown=f"{mins:02d}:{secs:02d}",
+                    ),
+                    countdown_sec=remaining,
+                    manual_retry=True,
+                )
+            )
             try:
-                ok = self._run_canary_once(self.config.canary_phone)
-            except SessionExpiredError:
-                self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
-                self._set_state("PAUSED_ERROR", "Session expired during recovery")
+                cmd = self.cmd_queue.get(timeout=min(1.0, max(0.05, deadline - time.monotonic())))
+            except queue.Empty:
+                continue
+
+            if isinstance(cmd, CmdShutdown):
+                self._shutdown_requested = True
                 return False
-            except Exception as exc:  # noqa: BLE001
-                capture_failure_artifacts(self._page, self.logs_dir, "recovery_canary_err")  # type: ignore[arg-type]
-                self._emit(EvtBanner(level="red", message=strings_vi.BANNER_UI_ERROR))
-                self._set_state("PAUSED_ERROR", str(exc))
+            if isinstance(cmd, CmdStop):
+                self._stop_requested = True
+                self._set_state("READY")
                 return False
+            if isinstance(cmd, CmdPause):
+                self._set_state("PAUSED_USER")
+                return False
+            if isinstance(cmd, CmdRetryThrottle):
+                break
+            if isinstance(cmd, CmdUpdateConfig):
+                self._handle_command(cmd)
 
-            if ok:
-                elapsed_min = (time.monotonic() - started_at) / 60.0
-                self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
-                logger.info("Canary recovered after %.2f min; resuming.", elapsed_min)
-                self._emit(EvtBanner(level="none"))
-                self._set_state("RUNNING")
-                return True
+        if self._shutdown_requested:
+            return False
 
-            recovery_attempt += 1
-            next_minutes = next_recovery_delay_minutes(
-                self.config.recovery_check_minutes, recovery_attempt
-            )
-            logger.info(
-                "Canary still throttled; next check in %d minutes (attempt %d).",
-                next_minutes,
-                recovery_attempt,
-            )
-            wait_seconds = max(1, int(next_minutes * 60))
-
-        return False
+        elapsed_min = (time.monotonic() - started_at) / 60.0
+        self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
+        logger.info("Throttle cooldown finished after %.2f min; resuming.", elapsed_min)
+        self._emit(EvtBanner(level="none"))
+        self._set_state("RUNNING")
+        return True
 
     def _cleanup(self) -> None:
         if self._store is not None:

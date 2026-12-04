@@ -387,6 +387,18 @@ class JobStore:
         ).fetchall()
         return [self._row_to_phone(r) for r in rows]
 
+    def get_phone_attempts(self, job_id: int, phones: Iterable[str]) -> dict[str, int]:
+        """Return stored lookup attempt counts for the given phones in ``job_id``."""
+        phone_list = list(dict.fromkeys(phones))
+        if not phone_list:
+            return {}
+        placeholders = ",".join("?" for _ in phone_list)
+        rows = self._conn.execute(
+            f"SELECT phone, attempts FROM phones WHERE job_id = ? AND phone IN ({placeholders})",
+            [job_id, *phone_list],
+        ).fetchall()
+        return {str(r["phone"]): int(r["attempts"]) for r in rows}
+
     def get_status_counts(self, job_id: int) -> dict[str, int]:
         counts: dict[str, int] = {}
         for row in self._conn.execute(

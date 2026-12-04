@@ -99,8 +99,9 @@ def test_page_driver_lookup_delay_tick_and_commit(tmp_path):
             ctx.close()
 
 
-def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
-    # Enough non-existent numbers to trigger miss_streak=3 -> canary passes -> amber notice, no pause.
+def test_worker_happy_path_and_repeated_miss_finishes_cleanly(tmp_path):
+    # Enough non-existent numbers to trigger miss_streak=3 -> cooldown once, recheck once,
+    # confirm NO_ACCOUNT on 2nd miss without infinite loop, and complete remaining rows.
     cfg = AppConfig(
         browser_channel="chrome",
         tammi_url=_mock_url(delayMin=50, delayMax=120),
@@ -113,12 +114,12 @@ def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
         window_size=10,
         min_hit_rate=0.10,
         miss_streak_trigger=3,
-        canary_phone="0977374629",
+        cooldown_minutes=0,  # wait_seconds clamps to 1s
     )
     cmd_q: queue.Queue = queue.Queue()
     evt_q: queue.Queue = queue.Queue()
     worker = WorkerThread(
-        cmd_q, evt_q, cfg, data_dir=tmp_path / "data", headless=True, canary_retry_delay_sec=0.1
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data", headless=True
     )
     worker.start()
 
@@ -152,10 +153,10 @@ def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
         cmd_q.put(CmdStart())
 
         _, seen = _wait_for_event(
-            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=30.0
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=35.0
         )
-        banners = [e for e in seen if isinstance(e, EvtBanner) and e.level == "amber"]
-        assert banners, "Expected amber low-hit-rate banner when canary passed"
+        states = [e.state for e in seen if isinstance(e, EvtStateChanged)]
+        assert "PAUSED_THROTTLED" in states
         countdown_evts = [e for e in seen if isinstance(e, EvtBatchCountdown)]
         assert any(e.remaining_sec is not None and e.remaining_sec >= 1 for e in countdown_evts)
         assert countdown_evts[-1].remaining_sec is None
@@ -174,12 +175,11 @@ def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
 
 
 def test_worker_throttle_recovery_and_verify_mismatch(tmp_path):
-    # Initial canary = search 1, phone 1 = search 2; throttleAfter=2 activates on search 3.
-    # Then 3 consecutive misses trigger miss_streak_trigger=3 -> canary fails -> PAUSED_THROTTLED.
-    # Throttle lasts 6000ms in mock; cooldown_minutes=0 (clamped to 1s) + retry recovers -> RECHECKs succeed!
+    # Phone 1-2 = hits; throttleAfter=2 activates on search 3 for 2200ms.
+    # 3 misses (~1.1s < 2.2s) trigger miss_streak_trigger=3 -> PAUSED_THROTTLED for 1s -> recovers -> RECHECKs succeed!
     cfg = AppConfig(
         browser_channel="chrome",
-        tammi_url=_mock_url(delayMin=40, delayMax=60, throttleAfter=2, throttleDurationMs=6000),
+        tammi_url=_mock_url(delayMin=40, delayMax=60, throttleAfter=2, throttleDurationMs=2200),
         lookup_delay_sec=(0.05, 0.08),
         typing_delay_ms=(5, 10),
         empty_confirm_ms=200,
@@ -190,14 +190,12 @@ def test_worker_throttle_recovery_and_verify_mismatch(tmp_path):
         min_hit_rate=0.10,
         miss_streak_trigger=3,
         cooldown_minutes=0,  # wait_seconds clamps to 1s
-        recovery_check_minutes=0,
         auto_resume=True,
-        canary_phone="0977374629",
     )
     cmd_q: queue.Queue = queue.Queue()
     evt_q: queue.Queue = queue.Queue()
     worker = WorkerThread(
-        cmd_q, evt_q, cfg, data_dir=tmp_path / "data2", headless=True, canary_retry_delay_sec=0.1
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data2", headless=True
     )
     worker.start()
 
@@ -248,13 +246,12 @@ def test_worker_verify_mismatch_pauses_error_and_saves_artifacts(tmp_path):
         lookup_timeout_sec=4.0,
         add_batch_size=1,
         batch_rest_sec=(0.02, 0.05),
-        canary_phone="0977374629",
     )
     cmd_q: queue.Queue = queue.Queue()
     evt_q: queue.Queue = queue.Queue()
     data_dir = tmp_path / "data3"
     worker = WorkerThread(
-        cmd_q, evt_q, cfg, data_dir=data_dir, headless=True, canary_retry_delay_sec=0.1
+        cmd_q, evt_q, cfg, data_dir=data_dir, headless=True
     )
     worker.start()
 
@@ -303,12 +300,11 @@ def test_worker_pause_and_resume_preserves_consistency(tmp_path):
         lookup_timeout_sec=4.0,
         add_batch_size=5,
         batch_rest_sec=(0.05, 0.08),
-        canary_phone="0977374629",
     )
     cmd_q: queue.Queue = queue.Queue()
     evt_q: queue.Queue = queue.Queue()
     worker = WorkerThread(
-        cmd_q, evt_q, cfg, data_dir=tmp_path / "data4", headless=True, canary_retry_delay_sec=0.1
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data4", headless=True
     )
     worker.start()
 
@@ -370,12 +366,11 @@ def test_worker_skips_unknown_blank_account_and_exports_note(tmp_path):
         lookup_timeout_sec=4.0,
         add_batch_size=5,
         batch_rest_sec=(0.03, 0.05),
-        canary_phone="0977374629",
     )
     cmd_q: queue.Queue = queue.Queue()
     evt_q: queue.Queue = queue.Queue()
     worker = WorkerThread(
-        cmd_q, evt_q, cfg, data_dir=tmp_path / "data5", headless=True, canary_retry_delay_sec=0.1
+        cmd_q, evt_q, cfg, data_dir=tmp_path / "data5", headless=True
     )
     worker.start()
 
@@ -416,7 +411,7 @@ def test_worker_skips_unknown_blank_account_and_exports_note(tmp_path):
         unknown_rows = [r for r in rows if r[3] == "0972341507"]
         assert len(unknown_rows) == 1
         assert "UNKNOWN" in str(unknown_rows[0][5])
-        assert unknown_rows[0][8]  # clear note populated
+        assert unknown_rows[0][9]  # clear note populated in Ghi chú column
         wb.close()
     finally:
         cmd_q.put(CmdShutdown())
@@ -448,6 +443,79 @@ def test_page_driver_recovers_collapsed_panel_and_closed_chat(tmp_path):
             # 2. Close active chat (simulating escaped chat view) -> recover_ui() must re-open group & modal.
             page.evaluate("window.__setChatOpen(false)")
             assert driver.recover_ui() is True
+            assert driver.is_modal_open() is True
+        finally:
+            ctx.close()
+
+
+def test_page_driver_handles_populated_contacts_and_recent_chats(tmp_path):
+    """Named contacts / recent chats visible during debounce must never trigger false UNKNOWN or errors."""
+    url = _mock_url(delayMin=400, delayMax=450, populatedContacts=1)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(tmp_path / "prof_pop"),
+            channel="chrome",
+            headless=True,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded")
+            driver = TammiPageDriver(page, tmp_path / "logs")
+            driver.open_modal()
+
+            # empty_confirm_ms=200 is shorter than debounce/API delay (400ms),
+            # so initial "Trò chuyện gần đây" / "Danh sách liên hệ" rows are visible past 200ms.
+            r_tick = driver.lookup("0375176768", typing_delay_ms=(5, 10), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r_tick.status == "TICKABLE"
+            assert driver.tick_current("0375176768") == 1
+
+            r_empty = driver.lookup("0900000099", typing_delay_ms=(5, 10), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r_empty.status == "EMPTY"
+
+            r_unknown = driver.lookup("0972341507", typing_delay_ms=(5, 10), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r_unknown.status == "UNKNOWN"
+
+            r_member = driver.lookup("0972367118", typing_delay_ms=(5, 10), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r_member.status == "ALREADY_MEMBER"
+        finally:
+            ctx.close()
+
+
+def test_page_driver_handles_stacked_duplicate_modals_without_intercept_timeout(tmp_path):
+    """If two stacked 'Thêm thành viên' modals exist, target topmost and close_modal dismisses both."""
+    url = _mock_url(delayMin=30, delayMax=60)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(tmp_path / "prof_stacked"),
+            channel="chrome",
+            headless=True,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded")
+            driver = TammiPageDriver(page, tmp_path / "logs")
+            driver.open_modal()
+
+            # Simulate an overlapping duplicate overlay above the first modal (cdk-global-overlay-wrapper).
+            page.evaluate(
+                """() => {
+                    const host = document.getElementById("modal-host");
+                    const clone = host.firstElementChild.cloneNode(true);
+                    clone.id = "duplicate-overlay";
+                    const btnCancel = clone.querySelector("#mock-btn-cancel");
+                    const btnClose = clone.querySelector("#mock-btn-close");
+                    const inp = clone.querySelector("input");
+                    if (btnCancel) btnCancel.addEventListener("click", () => clone.remove());
+                    if (btnClose) btnClose.addEventListener("click", () => clone.remove());
+                    if (inp) inp.id = "dup-search-input";
+                    host.appendChild(clone);
+                }"""
+            )
+            assert page.locator('[role="dialog"]').count() == 2
+
+            # recover_ui() must dismiss BOTH modals and reopen a single clean modal without 30s timeout.
+            assert driver.recover_ui() is True
+            assert page.locator('[role="dialog"]').count() == 1
             assert driver.is_modal_open() is True
         finally:
             ctx.close()

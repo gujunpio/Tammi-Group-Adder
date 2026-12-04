@@ -170,11 +170,12 @@ class TammiPageDriver:
                 info_btn.click()
                 try:
                     tile.wait_for(state="visible", timeout=3000)
+                    self.page.wait_for_timeout(150)
                 except Exception:  # noqa: BLE001
                     pass
 
     def open_modal(self, timeout_ms: int = 8000) -> None:
-        """Ensure the 'Thêm thành viên' modal is open."""
+        """Ensure the 'Thêm thành viên' modal is open without double-opening stacked overlays."""
         if self.is_modal_open():
             return
         if not self.is_logged_in(timeout_ms=2000):
@@ -185,42 +186,73 @@ class TammiPageDriver:
         if tile.count() == 0 or not tile.is_visible():
             raise TammiPageError("'Thêm người' button is not visible on the right panel")
 
-        dialog = selectors.add_member_dialog(self.page)
-        per_try_ms = max(2000, timeout_ms // 2)
+        dialogs = selectors.add_member_dialogs(self.page)
+        per_try_ms = max(6000, timeout_ms)
         for attempt in range(2):
-            tile.click()
+            if self.is_modal_open():
+                break
+            # Only click 'Thêm người' if no modal is already mounting in DOM.
+            if attempt == 0 or dialogs.count() == 0:
+                tile.scroll_into_view_if_needed()
+                tile.click()
+            dialog = selectors.add_member_dialog(self.page)
             try:
                 dialog.wait_for(state="visible", timeout=per_try_ms)
                 selectors.search_input(dialog).wait_for(state="visible", timeout=timeout_ms)
+                self._ensure_modal_layout_usable(dialog)
                 return
             except Exception:  # noqa: BLE001
                 if attempt == 0:
-                    logger.warning("Modal did not open after clicking 'Thêm người'; retrying click.")
+                    logger.warning("Modal did not open after clicking 'Thêm người'; retrying.")
                     continue
                 raise
 
     def close_modal(self, timeout_ms: int = 5000) -> None:
-        """Close the 'Thêm thành viên' modal if it is currently open."""
-        dialog = selectors.add_member_dialog(self.page)
-        if dialog.count() == 0 or not dialog.is_visible():
-            return
-        cancel_btn = selectors.dialog_cancel_button(dialog)
-        close_btn = selectors.dialog_close_button(dialog)
-        if cancel_btn.count() > 0 and cancel_btn.is_visible():
-            cancel_btn.click()
-        elif close_btn.count() > 0 and close_btn.is_visible():
-            close_btn.click()
-        else:
-            self.page.keyboard.press("Escape")
-        try:
-            dialog.wait_for(state="hidden", timeout=timeout_ms)
-        except Exception:  # noqa: BLE001
-            # Fallback to Close button / Escape if first attempt did not dismiss.
-            if close_btn.count() > 0 and close_btn.is_visible():
-                close_btn.click()
-            else:
+        """Close all open 'Thêm thành viên' modals cleanly from topmost down."""
+        dialogs = selectors.add_member_dialogs(self.page)
+        click_timeout = min(2500, max(1000, timeout_ms))
+        step_sec = max(1.0, timeout_ms / 1000.0)
+        for _ in range(5):
+            prev_count = dialogs.count()
+            if prev_count == 0:
+                return
+            dialog = dialogs.last
+            if not dialog.is_visible():
+                return
+
+            cancel_btn = selectors.dialog_cancel_button(dialog)
+            close_btn = selectors.dialog_close_button(dialog)
+
+            def _wait_dismissed() -> bool:
+                deadline = time.monotonic() + step_sec
+                while time.monotonic() < deadline:
+                    cur = dialogs.count()
+                    if cur < prev_count:
+                        return True
+                    if cur == 0 or not dialogs.last.is_visible():
+                        return True
+                    self.page.wait_for_timeout(50)
+                return False
+
+            dismissed = False
+            if cancel_btn.count() > 0 and cancel_btn.is_visible():
+                try:
+                    cancel_btn.click(timeout=click_timeout)
+                    dismissed = _wait_dismissed()
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Modal 'Hủy' click failed (%s); trying close icon.", exc)
+
+            if not dismissed and close_btn.count() > 0 and close_btn.is_visible():
+                try:
+                    close_btn.click(timeout=click_timeout)
+                    dismissed = _wait_dismissed()
+                except Exception as exc:  # noqa: BLE001
+                    logger.debug("Modal close icon click failed (%s); pressing Escape.", exc)
+
+            if not dismissed:
                 self.page.keyboard.press("Escape")
-            dialog.wait_for(state="hidden", timeout=timeout_ms)
+                if not _wait_dismissed():
+                    raise TammiPageError("Timed out closing 'Thêm thành viên' modal")
 
     def selected_count(self) -> int:
         """Return the N in 'Đã chọn (N)' inside the open modal (0 if hidden)."""
@@ -233,47 +265,243 @@ class TammiPageDriver:
         m = selectors.SELECTED_COUNT_RE.search(counter.inner_text())
         return int(m.group(1)) if m else 0
 
+    def _ensure_modal_layout_usable(self, dialog) -> None:
+        """Keep search box in viewport if a large contact list stretches the modal vertically."""
+        try:
+            dialog.evaluate(
+                r"""(el, placeholder) => {
+                    const inp = el.querySelector(`input[placeholder="${placeholder}"]`);
+                    if (!inp) return;
+                    const content = el.querySelector(".ant-modal-content");
+                    const rect = inp.getBoundingClientRect();
+                    const contentRect = content ? content.getBoundingClientRect() : null;
+                    const overflows =
+                        rect.top < 8 ||
+                        rect.bottom > window.innerHeight - 8 ||
+                        (contentRect && (contentRect.top < 0 || contentRect.height > window.innerHeight * 0.92));
+                    if (!overflows) return;
+
+                    if (content) {
+                        content.style.maxHeight = "90vh";
+                        content.style.overflowY = "auto";
+                    }
+                    const picker = el.querySelector("app-picker-checkbox-ui");
+                    if (picker) {
+                        picker.style.width = "100%";
+                        picker.style.maxHeight = "65vh";
+                        picker.style.display = "flex";
+                        picker.style.flexDirection = "column";
+                        picker.style.minHeight = "0";
+                    }
+                    const vs = el.querySelector("app-virtual-scroll");
+                    if (vs && vs.parentElement) {
+                        vs.parentElement.style.overflowY = "auto";
+                        vs.parentElement.style.maxHeight = "48vh";
+                        vs.parentElement.style.minHeight = "120px";
+                    }
+                    if (content) content.scrollTop = 0;
+                    el.scrollTop = 0;
+                }""",
+                selectors.TXT_SEARCH_PLACEHOLDER,
+            )
+        except Exception:  # noqa: BLE001
+            pass
+
     def _clear_search_input(self, dialog) -> None:
+        self._ensure_modal_layout_usable(dialog)
         inp = selectors.search_input(dialog)
-        clear_btn = selectors.clear_search_button(dialog)
-        if clear_btn.count() > 0 and clear_btn.is_visible():
-            try:
-                clear_btn.click()
-            except Exception:  # noqa: BLE001
-                pass
-        inp.click()
+        inp.scroll_into_view_if_needed()
+        inp.click(timeout=5000)
         if inp.input_value():
             inp.press("Control+A")
             inp.press("Backspace")
+        if inp.input_value():
+            clear_btn = selectors.clear_search_button(dialog)
+            if clear_btn.count() > 0 and clear_btn.is_visible():
+                try:
+                    clear_btn.click(timeout=2000)
+                except Exception:  # noqa: BLE001
+                    pass
+            inp.click(timeout=5000)
+            if inp.input_value():
+                inp.press("Control+A")
+                inp.press("Backspace")
+
+    def _type_search_phone(
+        self, dialog, phone: str, target_digits: str, typing_delay_ms: tuple[int, int]
+    ) -> float:
+        """Clear and type ``phone``, verifying the input matches ``target_digits``."""
+        inp = selectors.search_input(dialog)
+        for attempt in range(2):
+            self._clear_search_input(dialog)
+            per_key_delay = random.randint(typing_delay_ms[0], typing_delay_ms[1])
+            inp.press_sequentially(phone, delay=per_key_delay)
+            last_keystroke_at = time.monotonic()
+            if digits_only(inp.input_value()) == target_digits:
+                return last_keystroke_at
+            logger.debug(
+                "Search input mismatch after typing %s (got=%r, attempt=%d); retrying.",
+                phone,
+                inp.input_value(),
+                attempt + 1,
+            )
+            self.page.wait_for_timeout(80)
+        return time.monotonic()
+
+    def _inspect_dialog_state(self, dialog, target_digits: str) -> dict[str, Any]:
+        """Inspect modal cards, section headings, and empty state in a single fast DOM call."""
+        return dialog.evaluate(
+            r"""(el, params) => {
+                const targetDigits = params.targetDigits;
+                const searchHeadingText = params.searchHeadingText;
+                const recentHeadingText = params.recentHeadingText;
+                const contactsHeadingText = params.contactsHeadingText;
+                const emptyText = params.emptyText;
+                const memberBadge = params.memberBadge;
+
+                const isVisible = (node) => {
+                    if (!node) return false;
+                    const style = window.getComputedStyle(node);
+                    if (style.display === "none" || style.visibility === "hidden") return false;
+                    const rect = node.getBoundingClientRect();
+                    return rect.width > 0 || rect.height > 0;
+                };
+
+                let emptyVisible = false;
+                for (const h1 of el.querySelectorAll("h1")) {
+                    if ((h1.innerText || "").includes(emptyText) && isVisible(h1)) {
+                        emptyVisible = true;
+                        break;
+                    }
+                }
+
+                let currentSection = "none";
+                let hasSearchHeading = false;
+                let hasInitialHeading = false;
+                const cards = [];
+
+                const vsRows = el.querySelectorAll(".app-virtual-scroll-row");
+                const inspectCardNode = (cardNode, cardIndex, section) => {
+                    const ownerEl = cardNode.querySelector("p.owner-name");
+                    const rawOwner = ownerEl ? (ownerEl.innerText || "").trim() : "";
+                    const ownerDigits = rawOwner.replace(/\D/g, "");
+                    const secEl = cardNode.querySelector("span.text-text-secondary");
+                    let rawSecondary = secEl ? (secEl.innerText || "").trim() : "";
+                    if (rawSecondary.startsWith("~")) {
+                        rawSecondary = rawSecondary.slice(1).trim();
+                    }
+                    const cbInput = cardNode.querySelector('input[type="checkbox"]');
+                    const cbWrapper = cardNode.querySelector("[nz-checkbox]");
+                    const cbBox = cardNode.querySelector(".ant-checkbox");
+                    const headerRow = ownerEl ? ownerEl.parentElement : null;
+                    const isMember = Boolean(
+                        (cbInput && cbInput.disabled) ||
+                        (cbWrapper && (cbWrapper.className || "").includes("ant-checkbox-wrapper-disabled")) ||
+                        (cbBox && (cbBox.className || "").includes("ant-checkbox-disabled")) ||
+                        (headerRow && (headerRow.innerText || "").includes(memberBadge))
+                    );
+                    const isBlank = rawOwner === "" && rawSecondary === "";
+                    cards.push({
+                        index: cardIndex,
+                        section,
+                        ownerDigits,
+                        rawSecondary,
+                        isMember,
+                        isBlank,
+                    });
+                };
+
+                if (vsRows.length > 0) {
+                    let cardIdx = 0;
+                    for (const row of vsRows) {
+                        const h3 = row.querySelector("h3");
+                        if (h3) {
+                            const ht = (h3.innerText || "").trim();
+                            if (ht.includes(searchHeadingText)) {
+                                currentSection = "search";
+                                hasSearchHeading = true;
+                            } else if (ht.includes(recentHeadingText)) {
+                                currentSection = "recent";
+                                hasInitialHeading = true;
+                            } else if (ht.includes(contactsHeadingText)) {
+                                currentSection = "contacts";
+                                hasInitialHeading = true;
+                            }
+                        }
+                        const hasCheckbox = Boolean(row.querySelector('input[type="checkbox"]'));
+                        const cardInside = row.querySelector(".app-card");
+                        if (hasCheckbox || cardInside) {
+                            inspectCardNode(cardInside || row, cardIdx++, currentSection);
+                        }
+                    }
+                } else {
+                    const directCards = el.querySelectorAll(".app-card");
+                    let cardIdx = 0;
+                    for (const cardNode of directCards) {
+                        inspectCardNode(cardNode, cardIdx++, "none");
+                    }
+                }
+
+                // Ignore pre-search recent/contacts rows while waiting for search results to load.
+                const waitingForSearchTransition = hasInitialHeading && !hasSearchHeading;
+                const activeCards = hasSearchHeading
+                    ? cards.filter((c) => c.section === "search")
+                    : (waitingForSearchTransition ? [] : cards);
+
+                let match = null;
+                let hasBlank = false;
+                for (const c of activeCards) {
+                    if (c.ownerDigits === targetDigits && match === null) {
+                        match = c;
+                    }
+                    if (c.isBlank) {
+                        hasBlank = true;
+                    }
+                }
+
+                return {
+                    emptyVisible,
+                    waitingForSearchTransition,
+                    hasSearchHeading,
+                    hasInitialHeading,
+                    match,
+                    hasBlank,
+                };
+            }""",
+            {
+                "targetDigits": target_digits,
+                "searchHeadingText": selectors.TXT_SEARCH_RESULTS_HEADING,
+                "recentHeadingText": selectors.TXT_RECENT_CHATS_HEADING,
+                "contactsHeadingText": selectors.TXT_CONTACTS_HEADING,
+                "emptyText": selectors.TXT_EMPTY_RESULTS,
+                "memberBadge": selectors.TXT_MEMBER_BADGE,
+            },
+        )
 
     def _find_matching_card(self, dialog, target_digits: str):
-        cards = selectors.result_cards(dialog)
-        count = cards.count()
-        for idx in range(count):
-            card = cards.nth(idx)
-            phone_loc = selectors.card_phone_text(card)
-            if phone_loc.count() == 0:
-                continue
-            card_digits = digits_only(phone_loc.inner_text())
-            if card_digits == target_digits:
-                return card
+        """Return matching card Locator inside search results (ignoring initial contacts lists)."""
+        state = self._inspect_dialog_state(dialog, target_digits)
+        match = state.get("match")
+        if match is not None:
+            idx = int(match["index"])
+            cards = selectors.result_cards(dialog)
+            count = cards.count()
+            if idx < count:
+                candidate = cards.nth(idx)
+                phone_loc = selectors.card_phone_text(candidate)
+                if phone_loc.count() > 0 and digits_only(phone_loc.inner_text()) == target_digits:
+                    return candidate
+            for i in range(count):
+                candidate = cards.nth(i)
+                phone_loc = selectors.card_phone_text(candidate)
+                if phone_loc.count() > 0 and digits_only(phone_loc.inner_text()) == target_digits:
+                    return candidate
         return None
 
     def _has_blank_unknown_card(self, dialog) -> bool:
-        """Return True when a result card is rendered with neither phone nor name."""
-        cards = selectors.result_cards(dialog)
-        count = cards.count()
-        for idx in range(count):
-            card = cards.nth(idx)
-            phone_loc = selectors.card_phone_text(card)
-            name_loc = selectors.card_display_name(card)
-            card_digits = digits_only(phone_loc.inner_text()) if phone_loc.count() > 0 else ""
-            display_name = (
-                _strip_leading_tilde(name_loc.inner_text()) if name_loc.count() > 0 else ""
-            )
-            if not card_digits and not display_name:
-                return True
-        return False
+        """Return True when an active search result card has neither name nor phone."""
+        state = self._inspect_dialog_state(dialog, "__no_match__")
+        return bool(state.get("hasBlank"))
 
     def _is_card_already_member(self, card) -> bool:
         cb_input = selectors.card_checkbox_input(card)
@@ -307,11 +535,7 @@ class TammiPageDriver:
         dialog = selectors.add_member_dialog(self.page)
         target_digits = digits_only(phone)
 
-        self._clear_search_input(dialog)
-        inp = selectors.search_input(dialog)
-        per_key_delay = random.randint(typing_delay_ms[0], typing_delay_ms[1])
-        inp.press_sequentially(phone, delay=per_key_delay)
-        last_keystroke_at = time.monotonic()
+        last_keystroke_at = self._type_search_phone(dialog, phone, target_digits, typing_delay_ms)
 
         empty_first_seen_at: float | None = None
         unknown_first_seen_at: float | None = None
@@ -322,15 +546,11 @@ class TammiPageDriver:
             if not self.is_modal_open():
                 raise TammiPageError("Modal closed unexpectedly during lookup")
 
-            card = self._find_matching_card(dialog, target_digits)
-            if card is not None:
-                name_loc = selectors.card_display_name(card)
-                display_name = (
-                    _strip_leading_tilde(name_loc.inner_text())
-                    if name_loc.count() > 0
-                    else ""
-                )
-                if self._is_card_already_member(card):
+            state = self._inspect_dialog_state(dialog, target_digits)
+            match = state.get("match")
+            if match is not None:
+                display_name = str(match.get("rawSecondary") or "")
+                if match.get("isMember"):
                     return LookupOutcome(
                         status="ALREADY_MEMBER",
                         phone=phone,
@@ -342,8 +562,7 @@ class TammiPageDriver:
                     display_name=display_name,
                 )
 
-            empty_loc = selectors.empty_state_heading(dialog)
-            if empty_loc.count() > 0 and empty_loc.is_visible():
+            if state.get("emptyVisible"):
                 unknown_first_seen_at = None
                 now = time.monotonic()
                 if empty_first_seen_at is None:
@@ -354,7 +573,7 @@ class TammiPageDriver:
                     return LookupOutcome(status="EMPTY", phone=phone)
             else:
                 empty_first_seen_at = None
-                if self._has_blank_unknown_card(dialog):
+                if state.get("hasBlank"):
                     now = time.monotonic()
                     if unknown_first_seen_at is None:
                         unknown_first_seen_at = now
@@ -395,9 +614,12 @@ class TammiPageDriver:
         before = self.selected_count()
         wrapper = selectors.card_checkbox_wrapper(card)
         if wrapper.count() > 0 and wrapper.is_visible():
+            wrapper.scroll_into_view_if_needed()
             wrapper.click()
         else:
-            selectors.card_checkbox_input(card).check()
+            cb_in = selectors.card_checkbox_input(card)
+            cb_in.scroll_into_view_if_needed()
+            cb_in.check()
 
         deadline = time.monotonic() + timeout_sec
         while time.monotonic() < deadline:

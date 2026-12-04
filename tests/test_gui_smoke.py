@@ -56,7 +56,6 @@ def test_gui_window_constructs_and_handles_events():
         defaults = AppConfig()
         assert defaults.daily_cap_lookups == 0
         assert defaults.cooldown_minutes == 15
-        assert defaults.recovery_check_minutes == 15
         assert app.var_unlimited_cap.get() is True
         assert app.var_daily_cap.get() == 0
         app.var_unlimited_cap.set(False)
@@ -72,12 +71,10 @@ def test_gui_window_constructs_and_handles_events():
         app.var_daily_cap.set(500)
         app._sync_daily_cap_ui()
         assert app.var_unlimited_cap.get() is False
-        app.var_canary.set("0912345678")
         app._apply_advanced_defaults()
         assert app.var_batch_size.get() == defaults.add_batch_size
         assert app.var_cooldown_min.get() == defaults.cooldown_minutes
         assert app.var_daily_cap.get() == 0
         assert app.var_unlimited_cap.get() is True
-        assert app.var_canary.get() == "0912345678"
     finally:
         root.destroy()

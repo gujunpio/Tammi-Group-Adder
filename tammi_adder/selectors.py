@@ -15,6 +15,8 @@ TXT_ADD_PEOPLE_TILE = "Thêm người"
 TXT_MODAL_TITLE = "Thêm thành viên"
 TXT_SEARCH_PLACEHOLDER = "Tìm kiếm tên, số điện thoại"
 TXT_SEARCH_RESULTS_HEADING = "Kết quả tìm kiếm"
+TXT_RECENT_CHATS_HEADING = "Trò chuyện gần đây"
+TXT_CONTACTS_HEADING = "Danh sách liên hệ"
 TXT_EMPTY_RESULTS = "Không tìm thấy kết quả"
 TXT_MEMBER_BADGE = "Thành viên"
 TXT_BTN_ADD = "Thêm"
@@ -68,9 +70,14 @@ def left_chat_item_by_name(page: Page, group_name: str) -> Locator:
     return page.locator(".list-chat-left span.owner-name", has_text=group_name).first
 
 
+def add_member_dialogs(page: Page) -> Locator:
+    """All open 'Thêm thành viên' modal dialog containers in DOM order."""
+    return page.locator('[role="dialog"]', has_text=TXT_MODAL_TITLE)
+
+
 def add_member_dialog(page: Page) -> Locator:
-    """'Thêm thành viên' modal dialog container."""
-    return page.locator('[role="dialog"]', has_text=TXT_MODAL_TITLE).first
+    """Topmost 'Thêm thành viên' modal dialog container."""
+    return add_member_dialogs(page).last
 
 
 def search_input(dialog: Locator) -> Locator:
@@ -96,7 +103,7 @@ def empty_state_heading(dialog: Locator) -> Locator:
 def result_cards(dialog: Locator) -> Locator:
     """Search result card rows inside the dialog."""
     return dialog.locator(
-        ".app-virtual-scroll-row:has(input[type='checkbox']), "
+        ".app-virtual-scroll-row:has(.app-card, input[type='checkbox']), "
         ".app-card:not(.app-virtual-scroll-row .app-card)"
     )
 

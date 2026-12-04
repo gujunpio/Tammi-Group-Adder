@@ -1,9 +1,9 @@
-"""Unit tests for RateLimitDetector suspicion, canary resolution, and stats."""
+"""Unit tests for RateLimitDetector suspicion, resolution, and stats."""
 
 from tammi_adder.detector import RateLimitDetector
 
 
-def test_miss_streak_triggers_suspect_and_canary_fail_marks_recheck():
+def test_miss_streak_triggers_suspect_and_resolve_suspicion():
     det = RateLimitDetector(window_size=30, min_hit_rate=0.10, miss_streak_trigger=5)
 
     # First a hit, then 4 misses -> not yet suspect
@@ -20,10 +20,9 @@ def test_miss_streak_triggers_suspect_and_canary_fail_marks_recheck():
     assert "miss_streak" in d5.reason
     assert det.lookups_since_last_throttle == 6
 
-    # Canary fails -> throttled; all 5 misses since last hit become RECHECK
-    res = det.resolve_canary(canary_passed=False)
-    assert res.healthy is False
-    assert res.recheck_phones == [
+    res = det.resolve_suspicion(throttled=True)
+    assert res.throttled is True
+    assert res.affected_phones == [
         "0900000001",
         "0900000002",
         "0900000003",
@@ -36,7 +35,7 @@ def test_miss_streak_triggers_suspect_and_canary_fail_marks_recheck():
     assert det.unconfirmed_misses == []
 
 
-def test_window_hit_rate_triggers_and_canary_pass_confirms_no_account():
+def test_window_hit_rate_triggers_and_resets_eval_window():
     det = RateLimitDetector(window_size=10, min_hit_rate=0.20, miss_streak_trigger=20)
 
     # 1 hit at index 0, then 9 misses -> 1/10 = 0.10 < 0.20
@@ -49,11 +48,9 @@ def test_window_hit_rate_triggers_and_canary_pass_confirms_no_account():
     assert d_last.suspect is True
     assert "hit_rate" in d_last.reason
 
-    # Canary passes -> low yield only; recent 9 misses confirmed NO_ACCOUNT
-    res = det.resolve_canary(canary_passed=True)
-    assert res.healthy is True
-    assert len(res.confirmed_no_account) == 9
-    assert res.recheck_phones == []
+    res = det.resolve_suspicion(throttled=False)
+    assert res.throttled is False
+    assert len(res.affected_phones) == 9
     assert det.miss_streak == 0
     # Eval window cleared so next single miss won't immediately fire again
     assert det.eval_window_len == 0

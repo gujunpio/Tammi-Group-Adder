@@ -57,8 +57,7 @@ BTN_START = "Bắt đầu"
 BTN_PAUSE = "Tạm dừng"
 BTN_RESUME = "Tiếp tục"
 BTN_STOP = "Dừng"
-BTN_RETRY_NOW = "Thử lại"
-BTN_TEST_CANARY = "Kiểm tra số mẫu (Canary)"
+BTN_RETRY_NOW = "Chạy tiếp"
 BTN_OPEN_RESULTS = "Mở file kết quả"
 BTN_OPEN_LOGS = "Mở thư mục log"
 BTN_CHECK_UPDATE = "Kiểm tra cập nhật"
@@ -78,17 +77,13 @@ PRESET_LABELS: dict[str, str] = {
 
 # Banners & user-facing alerts
 BANNER_THROTTLED = (
-    "Phát hiện khả năng bị giới hạn tìm kiếm. Tạm nghỉ {minutes} phút ({countdown})."
+    "Phát hiện không tìm thấy liên tiếp bất thường. Tạm nghỉ {minutes} phút ({countdown})."
 )
 BANNER_THROTTLED_MANUAL = (
-    "Phát hiện khả năng bị giới hạn tìm kiếm. Đã tạm nghỉ. Nhấn 'Thử lại' để kiểm tra lại."
+    "Phát hiện không tìm thấy liên tiếp bất thường. Đã tạm nghỉ. Nhấn 'Chạy tiếp' để tiếp tục."
 )
 BANNER_LOW_HIT_RATE = (
-    "Tỉ lệ tìm thấy thấp nhưng tính năng tìm kiếm vẫn hoạt động bình thường."
-)
-BANNER_CANARY_START_FAILED = (
-    "Số mẫu (canary) không tìm thấy kết quả. Số mẫu có thể sai hoặc tài khoản đang bị giới hạn tìm kiếm. "
-    "Vui lòng kiểm tra lại số mẫu trước khi chạy."
+    "Tỉ lệ tìm thấy thấp — hệ thống vẫn tiếp tục quét bình thường."
 )
 BANNER_SESSION_EXPIRED = (
     "Phiên đăng nhập Tammi đã hết hạn. Vui lòng đăng nhập lại trong cửa sổ trình duyệt rồi nhấn Tiếp tục."

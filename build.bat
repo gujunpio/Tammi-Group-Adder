@@ -7,9 +7,12 @@ if not exist ".venv\Scripts\pyinstaller.exe" (
     exit /b 1
 )
 
+set "ZIP_PATH=dist\TammiAdder_v1.1_updated.zip"
+
 if exist "build" rmdir /s /q "build"
 if exist "dist\TammiAdder" rmdir /s /q "dist\TammiAdder"
 if exist "dist\TammiAdder.zip" del /q "dist\TammiAdder.zip"
+if exist "%ZIP_PATH%" del /q "%ZIP_PATH%"
 
 ".venv\Scripts\pyinstaller.exe" ^
     --noconfirm ^
@@ -27,11 +30,11 @@ if errorlevel 1 (
 
 copy /Y "README_USER_vi.md" "dist\TammiAdder\HUONG_DAN_SU_DUNG.md" >nul
 
-echo Creating dist\TammiAdder.zip ...
-powershell -NoProfile -Command "Compress-Archive -Path 'dist\TammiAdder\*' -DestinationPath 'dist\TammiAdder.zip' -Force"
+echo Creating %ZIP_PATH% ...
+powershell -NoProfile -Command "Compress-Archive -Path 'dist\TammiAdder\*' -DestinationPath '%ZIP_PATH%' -Force"
 
 echo.
 echo Build complete:
 echo   Folder: dist\TammiAdder\TammiAdder.exe
-echo   Zip   : dist\TammiAdder.zip
+echo   Zip   : %ZIP_PATH%
 endlocal

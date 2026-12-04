@@ -26,13 +26,6 @@ class CmdConfirmGroup:
 
 
 @dataclass(frozen=True)
-class CmdTestCanary:
-    """Run a single canary lookup without affecting job stats."""
-
-    canary_phone: str
-
-
-@dataclass(frozen=True)
 class CmdLoadJob:
     """Create/resume job in SQLite from prepared phone entries."""
 
@@ -48,8 +41,6 @@ class CmdLoadJob:
 class CmdStart:
     """Start or resume processing."""
 
-    skip_initial_canary: bool = False
-
 
 @dataclass(frozen=True)
 class CmdPause:
@@ -63,7 +54,7 @@ class CmdResume:
 
 @dataclass(frozen=True)
 class CmdRetryThrottle:
-    """Manually trigger canary recovery test while PAUSED_THROTTLED."""
+    """Manually end throttle cooldown and resume immediately while PAUSED_THROTTLED."""
 
 
 @dataclass(frozen=True)
@@ -104,13 +95,6 @@ class EvtGroupConfirmed:
     group_name: str = ""
     member_count: int | None = None
     error: str = ""
-
-
-@dataclass(frozen=True)
-class EvtCanaryResult:
-    ok: bool
-    message: str = ""
-    during_run: bool = False
 
 
 @dataclass(frozen=True)
