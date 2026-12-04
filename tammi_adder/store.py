@@ -415,6 +415,26 @@ class JobStore:
                 blocks[block_num]["found"] += 1
         return [blocks[k] for k in sorted(blocks)]
 
+    def get_row_bounds(self, job_id: int) -> tuple[int | None, str, int | None]:
+        """Return (last_processed_row, last_processed_stt, max_source_row)."""
+        last = self._conn.execute(
+            """
+            SELECT source_row, stt FROM phones
+            WHERE job_id = ? AND status NOT IN ('PENDING', 'RECHECK', 'UNVERIFIED')
+            ORDER BY updated_at DESC, source_row DESC
+            LIMIT 1
+            """,
+            (job_id,),
+        ).fetchone()
+        mx = self._conn.execute(
+            "SELECT MAX(source_row) AS m FROM phones WHERE job_id = ?",
+            (job_id,),
+        ).fetchone()
+        last_row = int(last["source_row"]) if last is not None else None
+        last_stt = str(last["stt"]) if last is not None else ""
+        max_row = int(mx["m"]) if (mx is not None and mx["m"] is not None) else None
+        return last_row, last_stt, max_row
+
     def list_all_for_export(self, job_id: int) -> list[dict[str, object]]:
         """Return all lookup and non-lookup rows sorted by source_row for Excel export."""
         lookup_rows = self._conn.execute(

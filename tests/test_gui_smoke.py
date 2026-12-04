@@ -8,7 +8,7 @@ import tkinter as tk
 from pathlib import Path
 
 from tammi_adder.config import AppConfig
-from tammi_adder.events import EvtStateChanged, EvtStatsUpdated
+from tammi_adder.events import EvtBatchCountdown, EvtStateChanged, EvtStatsUpdated
 from tammi_adder.gui import TammiAdderApp
 
 
@@ -39,9 +39,27 @@ def test_gui_window_constructs_and_handles_events():
                 rolling_hit_rate=0.25,
                 lookups_since_throttle=12,
                 blocks=[{"block": 1, "found": 4, "total": 14}],
+                current_row=5,
+                current_stt="4",
+                max_row=15,
             )
         )
+        app._handle_event(EvtBatchCountdown(remaining_sec=12))
         root.update_idletasks()
         assert app.worker_state == "READY"
+        assert "Dòng 5" in app.lbl_row_progress.cget("text")
+        assert "12s" in app.lbl_batch_countdown.cget("text")
+        app._handle_event(EvtBatchCountdown(remaining_sec=None))
+        assert app.lbl_batch_countdown.cget("text") == ""
+
+        # Modify advanced settings and reset to defaults
+        app.var_batch_size.set(99)
+        app.var_cooldown_min.set(123)
+        app.var_canary.set("0912345678")
+        app._apply_advanced_defaults()
+        defaults = AppConfig()
+        assert app.var_batch_size.get() == defaults.add_batch_size
+        assert app.var_cooldown_min.get() == defaults.cooldown_minutes
+        assert app.var_canary.get() == "0912345678"
     finally:
         root.destroy()

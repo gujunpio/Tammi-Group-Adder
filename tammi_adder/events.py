@@ -120,6 +120,14 @@ class EvtStatsUpdated:
     lookups_since_throttle: int
     blocks: list[dict[str, int]] = field(default_factory=list)
     results_path: str = ""
+    current_row: int | None = None
+    current_stt: str = ""
+    max_row: int | None = None
+
+
+@dataclass(frozen=True)
+class EvtBatchCountdown:
+    remaining_sec: int | None = None
 
 
 @dataclass(frozen=True)

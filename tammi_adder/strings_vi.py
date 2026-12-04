@@ -63,6 +63,7 @@ BTN_OPEN_RESULTS = "Mở file kết quả"
 BTN_OPEN_LOGS = "Mở thư mục log"
 BTN_CHECK_UPDATE = "Kiểm tra cập nhật"
 BTN_SAVE_SETTINGS = "Lưu cài đặt"
+BTN_RESET_DEFAULTS = "Khôi phục mặc định"
 
 # Tabs
 TAB_MAIN = "Điều khiển & Theo dõi"

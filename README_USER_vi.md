@@ -4,12 +4,15 @@ Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm
 
 ---
 
-## 1. Yêu cầu & Cài đặt
+## 1. Cài đặt nhanh trên máy khác (không cần cài Python)
 
-- Máy tính **Windows 10 / 11** đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
-- Không cần cài Python hay phần mềm bổ sung.
-- **Cách cài đặt:** Giải nén file `TammiAdder.zip` vào một thư mục bất kỳ (ví dụ `D:\TammiAdder\`) rồi nhấp đúp **`TammiAdder.exe`** để mở.
-- Khi cập nhật phiên bản mới: chỉ cần giải nén đè thư mục chương trình; toàn bộ phiên đăng nhập, cài đặt và tiến độ cũ được lưu riêng trong `%LOCALAPPDATA%\TammiAdder` nên không bị mất.
+1. **Điều kiện máy tính:** Windows 10 hoặc Windows 11, đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
+2. **Tải & giải nén:** Chép file **`TammiAdder.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
+3. **Mở phần mềm:** Mở thư mục vừa giải nén và nhấp đúp **`TammiAdder.exe`** (nhớ giữ nguyên cả thư mục `_internal` đi kèm cạnh file `.exe`, không tách riêng file `.exe` ra ngoài).
+4. **Cài đặt lần đầu trên máy mới:**
+   - Nhấn **"Mở trình duyệt Tammi"** → tự đăng nhập tài khoản Tammi của máy đó (QR/OTP) 1 lần duy nhất; từ lần sau tool tự nhớ đăng nhập.
+   - Mở tab **Cài đặt** → kiểm tra **Số mẫu (Canary)** (nên đặt 1 SĐT chắc chắn có tài khoản Tammi và đã ở trong nhóm hoặc bạn quen biết) → bấm **Kiểm tra số mẫu (Canary)** rồi bấm **Lưu cài đặt**.
+5. **Cập nhật phiên bản mới:** Chỉ cần giải nén đè vào thư mục chương trình cũ (`D:\TammiAdder\`); toàn bộ phiên đăng nhập, cài đặt và tiến độ đã chạy nằm riêng ở `%LOCALAPPDATA%\TammiAdder` nên không bị mất.
 
 ### Lưu ý cảnh báo Windows SmartScreen lần đầu chạy
 Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng xanh **"Windows protected your PC"**:
@@ -62,5 +65,6 @@ Tammi không hiện thông báo lỗi khi bạn tìm kiếm quá nhiều, mà ch
 ## 4. Lưu ý vận hành
 
 - Chỉ mở **1 cửa sổ TammiAdder** tại một thời điểm.
+- Nên giữ cửa sổ Chrome của Tammi ở chế độ **toàn màn hình** và không thu nhỏ xuống taskbar khi đang chạy (có thể chuyển sang Desktop khác bằng Windows Task View `Win + Tab` để làm việc khác song song).
 - Nên giữ chế độ **An toàn** hoặc **Cân bằng** trong tab **Cài đặt** để hạn chế bị Tammi khóa tìm kiếm.
 - Chỉ sử dụng công cụ cho danh sách liên hệ mà đội nhóm được phép liên hệ theo quy định.

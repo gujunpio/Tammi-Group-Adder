@@ -26,6 +26,7 @@ from tammi_adder.events import (
     CmdTestCanary,
     CmdUpdateConfig,
     EvtBanner,
+    EvtBatchCountdown,
     EvtCanaryResult,
     EvtError,
     EvtGroupConfirmed,
@@ -197,9 +198,24 @@ class TammiAdderApp:
         )
         self.lbl_state.pack(side="left")
 
+        self.lbl_batch_countdown = ttk.Label(
+            ctrl,
+            text="",
+            foreground="#1d4ed8",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.lbl_batch_countdown.pack(side="left", padx=(12, 0))
+
         # Dashboard metrics
         dash = ttk.LabelFrame(self.tab_main, text="Tiến độ & Thống kê", padding=8)
         dash.pack(fill="x", pady=(0, 6))
+
+        self.lbl_row_progress = ttk.Label(
+            dash,
+            text="Vị trí dữ liệu Excel: —",
+            font=("Segoe UI", 9, "bold"),
+        )
+        self.lbl_row_progress.pack(fill="x", pady=(0, 2))
 
         self.lbl_stats_main = ttk.Label(
             dash,
@@ -425,15 +441,28 @@ class TammiAdderApp:
             font=("Segoe UI", 8),
         ).grid(row=next_r + 2, column=3, sticky="w", padx=(10, 0), pady=3)
 
+        self.btn_reset_defaults = ttk.Button(
+            self.adv_frame,
+            text=strings_vi.BTN_RESET_DEFAULTS,
+            command=self._on_reset_defaults,
+        )
+        self.btn_reset_defaults.grid(row=next_r + 3, column=0, sticky="w", pady=(8, 2))
+        ttk.Label(
+            self.adv_frame,
+            text="Đưa toàn bộ thông số nâng cao về mặc định ban đầu (giữ nguyên Số mẫu Canary).",
+            foreground="#4b5563",
+            font=("Segoe UI", 8),
+        ).grid(row=next_r + 3, column=1, columnspan=3, sticky="w", padx=(6, 0), pady=(8, 2))
+
         # Save + Check update buttons
-        actions = ttk.Frame(self.tab_settings)
-        actions.pack(fill="x", pady=10)
-        ttk.Button(actions, text=strings_vi.BTN_SAVE_SETTINGS, command=self._on_save_settings).pack(
-            side="left", padx=(0, 10)
-        )
-        ttk.Button(actions, text=strings_vi.BTN_CHECK_UPDATE, command=self._on_check_update).pack(
-            side="left"
-        )
+        self.settings_actions = ttk.Frame(self.tab_settings)
+        self.settings_actions.pack(fill="x", pady=10)
+        ttk.Button(
+            self.settings_actions, text=strings_vi.BTN_SAVE_SETTINGS, command=self._on_save_settings
+        ).pack(side="left", padx=(0, 10))
+        ttk.Button(
+            self.settings_actions, text=strings_vi.BTN_CHECK_UPDATE, command=self._on_check_update
+        ).pack(side="left")
 
     # --- Actions ---
 
@@ -593,12 +622,47 @@ class TammiAdderApp:
         self._adv_visible = not self._adv_visible
         if self._adv_visible:
             self.btn_toggle_adv.config(text="▼ Cài đặt nâng cao")
-            self.adv_frame.pack(fill="x", pady=4)
+            self.adv_frame.pack(fill="x", pady=4, before=self.settings_actions)
         else:
             self.btn_toggle_adv.config(text="▶ Cài đặt nâng cao")
             self.adv_frame.pack_forget()
 
-    def _on_save_settings(self) -> None:
+    def _apply_advanced_defaults(self) -> None:
+        """Reset all advanced settings variables and preset back to AppConfig defaults."""
+        defaults = AppConfig()
+        self.var_preset.set(defaults.preset)
+        self.var_lookup_min.set(defaults.lookup_delay_sec[0])
+        self.var_lookup_max.set(defaults.lookup_delay_sec[1])
+        self.var_type_min.set(defaults.typing_delay_ms[0])
+        self.var_type_max.set(defaults.typing_delay_ms[1])
+        self.var_empty_ms.set(defaults.empty_confirm_ms)
+        self.var_timeout_sec.set(defaults.lookup_timeout_sec)
+        self.var_batch_size.set(defaults.add_batch_size)
+        self.var_rest_min.set(defaults.batch_rest_sec[0])
+        self.var_rest_max.set(defaults.batch_rest_sec[1])
+        self.var_window_size.set(defaults.window_size)
+        self.var_min_hit_rate.set(defaults.min_hit_rate)
+        self.var_miss_streak.set(defaults.miss_streak_trigger)
+        self.var_cooldown_min.set(defaults.cooldown_minutes)
+        self.var_recovery_min.set(defaults.recovery_check_minutes)
+        self.var_auto_resume.set(defaults.auto_resume)
+        self.var_pq_enabled.set(defaults.proactive_quota.enabled)
+        self.var_pq_max.set(defaults.proactive_quota.max_lookups)
+        self.var_pq_min.set(defaults.proactive_quota.per_minutes)
+        self.var_daily_cap.set(defaults.daily_cap_lookups)
+        self.var_update_url.set(defaults.update_url)
+
+    def _on_reset_defaults(self) -> None:
+        if not messagebox.askyesno(
+            strings_vi.BTN_RESET_DEFAULTS,
+            "Đưa toàn bộ thông số trong Cài đặt nâng cao về mặc định (Cân bằng)?",
+        ):
+            return
+        self._apply_advanced_defaults()
+        self._save_current_settings(show_notice=False)
+        messagebox.showinfo("Đã khôi phục", "Đã đưa các thông số nâng cao về mặc định và lưu lại.")
+
+    def _save_current_settings(self, *, show_notice: bool = True) -> None:
         try:
             self.config.preset = self.var_preset.get()
             self.config.canary_phone = self.var_canary.get().strip()
@@ -625,7 +689,11 @@ class TammiAdderApp:
 
         save_config(self.config)
         self.cmd_queue.put(CmdUpdateConfig(config=self.config))
-        messagebox.showinfo("Đã lưu", "Đã lưu cài đặt thành công.")
+        if show_notice:
+            messagebox.showinfo("Đã lưu", "Đã lưu cài đặt thành công.")
+
+    def _on_save_settings(self) -> None:
+        self._save_current_settings(show_notice=True)
 
     def _on_check_update(self) -> None:
         url = self.var_update_url.get().strip() or self.config.update_url
@@ -669,6 +737,8 @@ class TammiAdderApp:
             self.worker_state = evt.state
             label = strings_vi.STATE_LABELS.get(evt.state, evt.state)
             self.lbl_state.config(text=f"Trạng thái: {label}")
+            if evt.state != "RUNNING":
+                self.lbl_batch_countdown.config(text="")
             self._refresh_button_states()
 
         elif isinstance(evt, EvtLoginStatus):
@@ -719,6 +789,15 @@ class TammiAdderApp:
                     f"Không xác định: {unknown} | Quét lại: {recheck} | Lỗi: {err}"
                 )
             )
+            if evt.current_row is not None and evt.max_row is not None:
+                stt_part = f" (STT: {evt.current_stt})" if evt.current_stt else ""
+                self.lbl_row_progress.config(
+                    text=f"Vị trí dữ liệu Excel: Dòng {evt.current_row}{stt_part} / Dòng cuối {evt.max_row}"
+                )
+            elif evt.max_row is not None:
+                self.lbl_row_progress.config(
+                    text=f"Vị trí dữ liệu Excel: Chưa quét / Dòng cuối {evt.max_row}"
+                )
             rate_str = f"{evt.rolling_hit_rate:.1%}" if evt.rolling_hit_rate is not None else "—"
             self.lbl_stats_rate.config(
                 text=f"Tỉ lệ tìm thấy gần nhất: {rate_str} | Lượt từ lần giới hạn trước: {evt.lookups_since_throttle}"
@@ -728,6 +807,14 @@ class TammiAdderApp:
                 self.lbl_blocks.config(text="Theo lô 50 số: " + " | ".join(parts))
             if evt.results_path:
                 self.results_path = Path(evt.results_path)
+
+        elif isinstance(evt, EvtBatchCountdown):
+            if evt.remaining_sec is not None and evt.remaining_sec > 0:
+                self.lbl_batch_countdown.config(
+                    text=f"Đang nghỉ sau khi thêm nhóm: còn {evt.remaining_sec}s đến lượt quét tiếp theo"
+                )
+            else:
+                self.lbl_batch_countdown.config(text="")
 
         elif isinstance(evt, EvtBanner):
             self._show_banner(

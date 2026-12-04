@@ -19,6 +19,7 @@ from tammi_adder.events import (
     CmdShutdown,
     CmdStart,
     EvtBanner,
+    EvtBatchCountdown,
     EvtGroupConfirmed,
     EvtLoginStatus,
     EvtStateChanged,
@@ -107,8 +108,8 @@ def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
         typing_delay_ms=(5, 10),
         empty_confirm_ms=250,
         lookup_timeout_sec=4.0,
-        add_batch_size=2,
-        batch_rest_sec=(0.05, 0.08),
+        add_batch_size=1,
+        batch_rest_sec=(1.1, 1.2),
         window_size=10,
         min_hit_rate=0.10,
         miss_streak_trigger=3,
@@ -155,12 +156,17 @@ def test_worker_happy_path_and_low_yield_amber_banner(tmp_path):
         )
         banners = [e for e in seen if isinstance(e, EvtBanner) and e.level == "amber"]
         assert banners, "Expected amber low-hit-rate banner when canary passed"
+        countdown_evts = [e for e in seen if isinstance(e, EvtBatchCountdown)]
+        assert any(e.remaining_sec is not None and e.remaining_sec >= 1 for e in countdown_evts)
+        assert countdown_evts[-1].remaining_sec is None
 
         stats_evts = [e for e in seen if isinstance(e, EvtStatsUpdated)]
         final_counts = stats_evts[-1].counts
         assert final_counts.get("ADDED") == 1
         assert final_counts.get("ALREADY_MEMBER") == 1
         assert final_counts.get("NO_ACCOUNT") == 3
+        assert stats_evts[-1].current_row == 6
+        assert stats_evts[-1].max_row == 6
         assert results_xlsx.exists()
     finally:
         cmd_q.put(CmdShutdown())

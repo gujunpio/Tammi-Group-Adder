@@ -31,6 +31,7 @@ from tammi_adder.events import (
     CmdTestCanary,
     CmdUpdateConfig,
     EvtBanner,
+    EvtBatchCountdown,
     EvtCanaryResult,
     EvtError,
     EvtGroupConfirmed,
@@ -79,6 +80,7 @@ class WorkerThread(threading.Thread):
         self.db_dir = get_db_dir(self.data_dir)
 
         self.state = "IDLE"
+        self._pause_requested = False
         self._stop_requested = False
         self._shutdown_requested = False
 
@@ -93,6 +95,8 @@ class WorkerThread(threading.Thread):
         self._detector: RateLimitDetector | None = None
 
         self._selected_phones: list[str] = []
+        self._current_source_row: int | None = None
+        self._current_stt: str = ""
         self._lookups_since_export = 0
         self._lookups_today = 0
         self._lookups_day = date.today()
@@ -136,6 +140,9 @@ class WorkerThread(threading.Thread):
         blocks = self._store.get_block_stats(self._job.id, block_size=50)
         rolling = self._detector.rolling_hit_rate if self._detector else None
         since_throttle = self._detector.lookups_since_last_throttle if self._detector else 0
+        last_row, last_stt, max_row = self._store.get_row_bounds(self._job.id)
+        cur_row = self._current_source_row if self._current_source_row is not None else last_row
+        cur_stt = self._current_stt if self._current_source_row is not None else last_stt
         self._emit(
             EvtStatsUpdated(
                 counts=counts,
@@ -143,6 +150,9 @@ class WorkerThread(threading.Thread):
                 lookups_since_throttle=since_throttle,
                 blocks=blocks,
                 results_path=str(self._results_path or ""),
+                current_row=cur_row,
+                current_stt=cur_stt,
+                max_row=max_row,
             )
         )
 
@@ -327,6 +337,8 @@ class WorkerThread(threading.Thread):
             miss_streak_trigger=self.config.miss_streak_trigger,
         )
         self._selected_phones.clear()
+        self._current_source_row = None
+        self._current_stt = ""
         logger.info("Loaded job id=%d (created=%s, db=%s)", self._job.id, created, db_path)
         self._emit_stats()
         if self._driver is not None and self._driver.is_logged_in(timeout_ms=1000):
@@ -456,10 +468,28 @@ class WorkerThread(threading.Thread):
                 self._stop_requested = True
                 return False
             if sig == "PAUSE":
-                self._set_state("PAUSED_USER")
+                self._pause_requested = True
                 return False
             time.sleep(min(0.2, max(0.01, deadline - time.monotonic())))
         return True
+
+    def _sleep_batch_rest(self, seconds: float) -> bool:
+        """Rest between batches while emitting a 1-second countdown to the GUI."""
+        if seconds <= 0:
+            return self._drain_control_commands() is None
+        deadline = time.monotonic() + seconds
+        try:
+            while True:
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    return True
+                rem_sec = max(1, int(remaining + 0.999))
+                self._emit(EvtBatchCountdown(remaining_sec=rem_sec))
+                step = min(1.0, remaining)
+                if not self._interruptible_sleep(step):
+                    return False
+        finally:
+            self._emit(EvtBatchCountdown(remaining_sec=None))
 
     def _commit_current_batch(self) -> bool:
         """Commit currently selected phones via dialog 'Thêm' and verify member count."""
@@ -569,6 +599,7 @@ class WorkerThread(threading.Thread):
         assert self._job is not None
         assert self._detector is not None
 
+        self._pause_requested = False
         self._stop_requested = False
         self._store.reset_selected_to_pending(self._job.id)
         self._selected_phones.clear()
@@ -582,7 +613,7 @@ class WorkerThread(threading.Thread):
                 self._stop_requested = True
                 break
             if sig == "PAUSE":
-                self._set_state("PAUSED_USER")
+                self._pause_requested = True
                 break
 
             if not self._enforce_caps_and_quota():
@@ -599,6 +630,10 @@ class WorkerThread(threading.Thread):
                 self._emit_stats()
                 self._set_state("DONE")
                 break
+
+            self._current_source_row = phone_rec.source_row
+            self._current_stt = phone_rec.stt
+            self._emit_stats()
 
             try:
                 self._driver.open_modal()
@@ -812,9 +847,10 @@ class WorkerThread(threading.Thread):
             ):
                 if not self._commit_current_batch():
                     break
-                rest = random.uniform(*self.config.batch_rest_sec)
-                if not self._interruptible_sleep(rest):
-                    break
+                if self._store.has_pending_work(self._job.id):
+                    rest = random.uniform(*self.config.batch_rest_sec)
+                    if not self._sleep_batch_rest(rest):
+                        break
 
             if self._lookups_since_export >= self.export_every_n:
                 self._export_results()
@@ -827,8 +863,8 @@ class WorkerThread(threading.Thread):
                 break
 
         # Clean flush on cooperative Pause or Stop
-        if self.state in ("PAUSED_USER", "PAUSED_ERROR") or self._stop_requested:
-            if self.state == "RUNNING" and self._stop_requested:
+        if self.state in ("PAUSED_USER", "PAUSED_ERROR") or self._pause_requested or self._stop_requested:
+            if self._stop_requested and self.state != "PAUSED_ERROR":
                 # Commit any selected items cleanly before marking READY
                 if self._selected_phones:
                     self._commit_current_batch()
@@ -838,8 +874,9 @@ class WorkerThread(threading.Thread):
                     pass
                 self._export_results()
                 self._emit_stats()
-                self._set_state("READY")
-            elif self.state == "PAUSED_USER":
+                if self.state != "PAUSED_ERROR":
+                    self._set_state("READY")
+            elif self._pause_requested or self.state == "PAUSED_USER":
                 if self._selected_phones:
                     self._commit_current_batch()
                 try:
@@ -848,6 +885,8 @@ class WorkerThread(threading.Thread):
                     pass
                 self._export_results()
                 self._emit_stats()
+                if self.state != "PAUSED_ERROR":
+                    self._set_state("PAUSED_USER")
             else:
                 self._export_results()
                 self._emit_stats()
