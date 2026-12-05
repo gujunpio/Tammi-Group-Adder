@@ -100,6 +100,8 @@ class WorkerThread(threading.Thread):
 
         self._store: JobStore | None = None
         self._job: JobRecord | None = None
+        self._pending_load_cmd: CmdLoadJob | None = None
+        self._confirmed_group_name: str = ""
         self._results_path: Path | None = None
         self._detector: RateLimitDetector | None = None
 
@@ -316,12 +318,17 @@ class WorkerThread(threading.Thread):
                 self._emit(EvtGroupConfirmed(ok=False, error=strings_vi.LOGIN_NOT_LOGGED_IN))
                 return
             info = self._driver.read_group_info()
-            if self._store is not None and self._job is not None:
-                self._store.update_job_group(self._job.id, info.name)
-                self._job = self._store.get_job(self._job.id)
-            logger.info("Confirmed group: %r (%d members)", info.name, info.member_count)
-            self._emit(EvtGroupConfirmed(ok=True, group_name=info.name, member_count=info.member_count))
-            if self._job is not None:
+            self._confirmed_group_name = info.name.strip()
+            self._driver.target_group_name = self._confirmed_group_name
+            logger.info("Confirmed group: %r (%d members)", self._confirmed_group_name, info.member_count)
+            self._emit(
+                EvtGroupConfirmed(
+                    ok=True, group_name=self._confirmed_group_name, member_count=info.member_count
+                )
+            )
+            if self._pending_load_cmd is not None:
+                self._load_job_internal(self._pending_load_cmd, group_name=self._confirmed_group_name)
+            elif self._job is not None:
                 self._set_state("READY")
             else:
                 self._set_state("LOGGED_IN")
@@ -334,7 +341,28 @@ class WorkerThread(threading.Thread):
                 )
             )
 
-    def _cmd_load_job(self, cmd: CmdLoadJob) -> None:
+    def _emit_preview_stats(self, cmd: CmdLoadJob) -> None:
+        """Emit read-only count/row preview before a target group is confirmed."""
+        counts: dict[str, int] = {}
+        max_row: int | None = None
+        for entry in cmd.entries:
+            counts[entry.status] = counts.get(entry.status, 0) + 1
+            if max_row is None or entry.source_row > max_row:
+                max_row = entry.source_row
+        self._emit(
+            EvtStatsUpdated(
+                counts=counts,
+                rolling_hit_rate=None,
+                lookups_since_throttle=0,
+                blocks=[],
+                results_path=str(cmd.results_path),
+                current_row=None,
+                current_stt="",
+                max_row=max_row,
+            )
+        )
+
+    def _load_job_internal(self, cmd: CmdLoadJob, *, group_name: str) -> None:
         if self._store is not None:
             self._store.close()
         safe_stem = "".join(ch if ch.isalnum() or ch in ("-", "_") else "_" for ch in cmd.input_path.stem)
@@ -346,7 +374,7 @@ class WorkerThread(threading.Thread):
             input_path=str(cmd.input_path),
             sheet=cmd.sheet,
             start_row=cmd.start_row,
-            group_name=cmd.group_name,
+            group_name=group_name,
             config_dict=self.config.to_dict(),
         )
         if created:
@@ -356,8 +384,8 @@ class WorkerThread(threading.Thread):
             logger.info("Reverted %d uncommitted SELECTED phones back to PENDING.", reverted)
 
         self._results_path = cmd.results_path
-        if self._driver is not None and cmd.group_name:
-            self._driver.target_group_name = cmd.group_name
+        if self._driver is not None and group_name:
+            self._driver.target_group_name = group_name
         self._detector = RateLimitDetector(
             window_size=self.config.window_size,
             min_hit_rate=self.config.min_hit_rate,
@@ -367,10 +395,30 @@ class WorkerThread(threading.Thread):
         self._consecutive_cooldowns = 0
         self._current_source_row = None
         self._current_stt = ""
-        logger.info("Loaded job id=%d (created=%s, db=%s)", self._job.id, created, db_path)
+        logger.info(
+            "Loaded job id=%d for group=%r (created=%s, db=%s)",
+            self._job.id,
+            group_name,
+            created,
+            db_path,
+        )
         self._emit_stats()
         if self._driver is not None and self._driver.is_logged_in(timeout_ms=1000):
             self._set_state("READY")
+
+    def _cmd_load_job(self, cmd: CmdLoadJob) -> None:
+        self._pending_load_cmd = cmd
+        effective_group = (cmd.group_name or self._confirmed_group_name).strip()
+        if not effective_group:
+            if self._store is not None:
+                self._store.close()
+                self._store = None
+            self._job = None
+            self._results_path = cmd.results_path
+            self._emit_preview_stats(cmd)
+            logger.info("Staged Excel rows (%s, start_row=%d); waiting for group confirmation.", cmd.sheet, cmd.start_row)
+            return
+        self._load_job_internal(cmd, group_name=effective_group)
 
     # --- Main execution flow ---
 

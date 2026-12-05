@@ -21,11 +21,13 @@ TXT_EMPTY_RESULTS = "Không tìm thấy kết quả"
 TXT_MEMBER_BADGE = "Thành viên"
 TXT_BTN_ADD = "Thêm"
 TXT_BTN_CANCEL = "Hủy"
+TXT_BTN_CONFIRM = "Xác nhận"
 
 # Regex patterns
 HEADER_MEMBER_COUNT_RE = re.compile(r"(\d[\d.,]*)\s*thành\s*viên", re.IGNORECASE)
 PANEL_MEMBER_COUNT_RE = re.compile(r"Thành\s*viên\s*trong\s*nhóm\s*\((\d[\d.,]*)\)", re.IGNORECASE)
 SELECTED_COUNT_RE = re.compile(r"Đã\s*chọn\s*\((\d+)\)", re.IGNORECASE)
+CONFIRM_CANCEL_MODAL_RE = re.compile(r"hu[yỷ]\s*thêm\s*thành\s*viên", re.IGNORECASE)
 
 
 def chat_list_heading(page: Page) -> Locator:
@@ -146,3 +148,13 @@ def dialog_cancel_button(dialog: Locator) -> Locator:
 def dialog_close_button(dialog: Locator) -> Locator:
     """Top-right Close button inside the dialog."""
     return dialog.locator('button[aria-label="Close"]').first
+
+
+def confirm_cancel_dialogs(page: Page) -> Locator:
+    """Confirmation dialog 'Bạn muốn huỷ thêm thành viên?' shown when discarding modal edits."""
+    return page.locator('[role="dialog"]', has_text=CONFIRM_CANCEL_MODAL_RE)
+
+
+def dialog_confirm_button(dialog: Locator) -> Locator:
+    """'Xác nhận' button inside Tammi's cancel-confirmation modal."""
+    return dialog.get_by_role("button", name=TXT_BTN_CONFIRM, exact=True).first

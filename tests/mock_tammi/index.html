@@ -85,6 +85,7 @@
     const throttleDurationMs = Number(params.get("throttleDurationMs") ?? "60000");
     const verifyMismatch = params.get("verifyMismatch") === "1";
     const populatedContacts = params.get("populatedContacts") === "1";
+    const confirmCancel = params.get("confirmCancel") === "1";
     let isLoggedOut = params.get("loggedOut") === "1";
 
     // Default test directory; tests may override via window.__MOCK_DIRECTORY__
@@ -152,6 +153,34 @@
       modalOpen = false;
       if (searchTimer) clearTimeout(searchTimer);
       document.getElementById("modal-host").innerHTML = "";
+    }
+
+    function requestCloseModal() {
+      if (confirmCancel && (currentQuery.trim().length > 0 || selectedMap.size > 0)) {
+        const host = document.getElementById("modal-host");
+        if (document.getElementById("mock-confirm-cancel-dialog")) return;
+        const wrap = document.createElement("div");
+        wrap.id = "mock-confirm-cancel-dialog";
+        wrap.setAttribute("role", "dialog");
+        wrap.className = "modal-backdrop ant-modal-wrap ant-modal-centered";
+        wrap.innerHTML = `
+          <div class="ant-modal-content" style="width:380px;">
+            <h3>Bạn muốn huỷ thêm thành viên?</h3>
+            <div class="modal-footer">
+              <button type="button" id="mock-btn-back">Quay lại</button>
+              <button type="button" id="mock-btn-confirm-discard">Xác nhận</button>
+            </div>
+          </div>
+        `;
+        host.appendChild(wrap);
+        wrap.querySelector("#mock-btn-back").addEventListener("click", () => wrap.remove());
+        wrap.querySelector("#mock-btn-confirm-discard").addEventListener("click", () => {
+          wrap.remove();
+          closeModal();
+        });
+        return;
+      }
+      closeModal();
     }
 
     function runSearch(query) {
@@ -424,8 +453,8 @@
         currentQuery = "";
         runSearch("");
       });
-      document.getElementById("mock-btn-close").addEventListener("click", closeModal);
-      document.getElementById("mock-btn-cancel").addEventListener("click", closeModal);
+      document.getElementById("mock-btn-close").addEventListener("click", requestCloseModal);
+      document.getElementById("mock-btn-cancel").addEventListener("click", requestCloseModal);
       document.getElementById("mock-btn-add").addEventListener("click", commitBatch);
 
       renderSelectedSection();

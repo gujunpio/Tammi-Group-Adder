@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng Tammi Group Adder (Version 1.1 Updated)
+# Hướng dẫn sử dụng Tammi Group Adder (Version 1.2)
 
 Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm chat Tammi (`https://tammi.vn/chat`), tự động gom nhóm theo lô và tự động tạm nghỉ khi gặp giới hạn tìm kiếm.
 
@@ -7,7 +7,7 @@ Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm
 ## 1. Cài đặt nhanh trên máy khác (không cần cài Python)
 
 1. **Điều kiện máy tính:** Windows 10 hoặc Windows 11, đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
-2. **Tải & giải nén:** Chép file **`TammiAdder_v1.1_updated.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
+2. **Tải & giải nén:** Chép file **`TammiAdder_v1.2.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
 3. **Mở phần mềm:** Mở thư mục vừa giải nén và nhấp đúp **`TammiAdder.exe`** (nhớ giữ nguyên cả thư mục `_internal` đi kèm cạnh file `.exe`, không tách riêng file `.exe` ra ngoài).
 4. **Cài đặt lần đầu trên máy mới:**
    - Nhấn **"Mở trình duyệt Tammi"** → tự đăng nhập tài khoản Tammi của máy đó (QR/OTP) 1 lần duy nhất; từ lần sau tool tự nhớ đăng nhập.

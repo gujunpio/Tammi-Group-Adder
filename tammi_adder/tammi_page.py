@@ -174,8 +174,32 @@ class TammiPageDriver:
                 except Exception:  # noqa: BLE001
                     pass
 
+    def _dismiss_confirm_cancel_dialog(self, click_timeout: int = 1500) -> bool:
+        """Click 'Xác nhận' if Tammi's 'Bạn muốn huỷ thêm thành viên?' popup is visible."""
+        confirms = selectors.confirm_cancel_dialogs(self.page)
+        if confirms.count() == 0:
+            return False
+        dlg = confirms.last
+        if not dlg.is_visible():
+            return False
+        btn = selectors.dialog_confirm_button(dlg)
+        if btn.count() > 0 and btn.is_visible():
+            try:
+                btn.click(timeout=click_timeout)
+                logger.info("Confirmed discarding modal via 'Xác nhận' popup.")
+                deadline = time.monotonic() + 1.0
+                while time.monotonic() < deadline:
+                    if confirms.count() == 0 or not confirms.last.is_visible():
+                        break
+                    self.page.wait_for_timeout(40)
+                return True
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Confirm-cancel 'Xác nhận' click failed: %s", exc)
+        return False
+
     def open_modal(self, timeout_ms: int = 8000) -> None:
         """Ensure the 'Thêm thành viên' modal is open without double-opening stacked overlays."""
+        self._dismiss_confirm_cancel_dialog()
         if self.is_modal_open():
             return
         if not self.is_logged_in(timeout_ms=2000):
@@ -208,11 +232,13 @@ class TammiPageDriver:
                 raise
 
     def close_modal(self, timeout_ms: int = 5000) -> None:
-        """Close all open 'Thêm thành viên' modals cleanly from topmost down."""
-        dialogs = selectors.add_member_dialogs(self.page)
+        """Close all open 'Thêm thành viên' modals cleanly (auto-confirming discard popup)."""
         click_timeout = min(2500, max(1000, timeout_ms))
+        self._dismiss_confirm_cancel_dialog(click_timeout=click_timeout)
+        dialogs = selectors.add_member_dialogs(self.page)
         step_sec = max(1.0, timeout_ms / 1000.0)
         for _ in range(5):
+            self._dismiss_confirm_cancel_dialog(click_timeout=click_timeout)
             prev_count = dialogs.count()
             if prev_count == 0:
                 return
@@ -226,6 +252,7 @@ class TammiPageDriver:
             def _wait_dismissed() -> bool:
                 deadline = time.monotonic() + step_sec
                 while time.monotonic() < deadline:
+                    self._dismiss_confirm_cancel_dialog(click_timeout=click_timeout)
                     cur = dialogs.count()
                     if cur < prev_count:
                         return True

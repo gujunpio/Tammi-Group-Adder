@@ -1,4 +1,4 @@
 """Tammi Group Adder desktop automation package."""
 
 APP_NAME = "TammiAdder"
-APP_VERSION = "1.1"
+APP_VERSION = "1.2"

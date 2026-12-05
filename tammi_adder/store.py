@@ -168,17 +168,20 @@ class JobStore:
         group_name: str = "",
         config_dict: dict | None = None,
     ) -> tuple[JobRecord, bool]:
-        """Return existing job for (input_path, sheet, start_row) or create one.
+        """Return existing job for (input_path, sheet, start_row, group_name) or create one.
 
+        Scoping by ``group_name`` ensures running the same Excel range for a different
+        Tammi group creates an isolated job instead of reusing another group's progress.
         Returns ``(job, created)``.
         """
+        normalized_group = group_name.strip()
         row = self._conn.execute(
             """
             SELECT * FROM jobs
-            WHERE input_path = ? AND sheet = ? AND start_row = ?
+            WHERE input_path = ? AND sheet = ? AND start_row = ? AND group_name = ?
             ORDER BY id DESC LIMIT 1
             """,
-            (input_path, sheet, start_row),
+            (input_path, sheet, start_row, normalized_group),
         ).fetchone()
         if row is not None:
             return self._row_to_job(row), False
@@ -191,7 +194,7 @@ class JobStore:
                 INSERT INTO jobs (created_at, input_path, sheet, group_name, start_row, config_json)
                 VALUES (?, ?, ?, ?, ?, ?)
                 """,
-                (now, input_path, sheet, group_name, start_row, cfg_json),
+                (now, input_path, sheet, normalized_group, start_row, cfg_json),
             )
             job_id = int(cur.lastrowid)
         return self.get_job(job_id), True

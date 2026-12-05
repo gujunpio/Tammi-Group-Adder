@@ -33,7 +33,9 @@ def test_store_resume_and_selected_reset(tmp_path):
     # Reopen store simulating app restart after crash
     store2 = JobStore(db_path)
     try:
-        job2, created2 = store2.create_or_get_job("C:/data/leads.xlsx", "Sheet1", 2)
+        job2, created2 = store2.create_or_get_job(
+            "C:/data/leads.xlsx", "Sheet1", 2, group_name="Test Group"
+        )
         assert created2 is False
         assert job2.id == job.id
 
@@ -82,5 +84,33 @@ def test_store_unverified_precedence_and_blocks(tmp_path):
         assert blocks[0]["total"] == 50
         assert blocks[0]["found"] == 1
         assert blocks[1]["total"] == 10
+    finally:
+        store.close()
+
+
+def test_store_isolates_same_excel_by_group_name(tmp_path):
+    store = JobStore(tmp_path / "multi_group.db")
+    try:
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0900000001", "0900000001", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0900000002", "0900000002", "", "PENDING"),
+        ]
+        job_a, created_a = store.create_or_get_job("a.xlsx", "S1", 2, group_name="Group A")
+        assert created_a is True
+        store.seed_entries(job_a.id, entries)
+        store.update_phone_status(job_a.id, "0900000001", "ADDED")
+        store.update_phone_status(job_a.id, "0900000002", "NO_ACCOUNT")
+
+        # Loading the exact same file/sheet/start_row for a different group must start fresh.
+        job_b, created_b = store.create_or_get_job("a.xlsx", "S1", 2, group_name="Group B")
+        assert created_b is True
+        assert job_b.id != job_a.id
+        store.seed_entries(job_b.id, entries)
+
+        counts_a = store.get_status_counts(job_a.id)
+        counts_b = store.get_status_counts(job_b.id)
+        assert counts_a.get("ADDED") == 1
+        assert counts_b.get("PENDING") == 2
+        assert counts_b.get("ADDED", 0) == 0
     finally:
         store.close()

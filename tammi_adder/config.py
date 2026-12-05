@@ -35,7 +35,7 @@ class AppConfig:
 
     window_size: int = 30
     min_hit_rate: float = 0.10
-    miss_streak_trigger: int = 20
+    miss_streak_trigger: int = 40
     cooldown_minutes: int = 15
     auto_resume: bool = True
 

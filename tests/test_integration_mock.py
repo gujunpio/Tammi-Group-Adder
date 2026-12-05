@@ -521,3 +521,112 @@ def test_page_driver_handles_stacked_duplicate_modals_without_intercept_timeout(
             ctx.close()
 
 
+def test_page_driver_auto_confirms_discard_popup_on_close_modal(tmp_path):
+    """When Tammi prompts 'Bạn muốn huỷ thêm thành viên?', close_modal clicks 'Xác nhận'."""
+    url = _mock_url(delayMin=20, delayMax=40, confirmCancel=1)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(tmp_path / "prof_confirm"),
+            channel="chrome",
+            headless=True,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded")
+            driver = TammiPageDriver(page, tmp_path / "logs")
+            driver.open_modal()
+
+            # Searching sets input query -> clicking Hủy opens 'Bạn muốn huỷ thêm thành viên?'
+            r = driver.lookup("0900000099", typing_delay_ms=(5, 10), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r.status == "EMPTY"
+
+            driver.close_modal(timeout_ms=3000)
+            assert page.locator('[role="dialog"]').count() == 0
+            assert driver.is_modal_open() is False
+        finally:
+            ctx.close()
+
+
+def test_worker_isolates_progress_across_different_groups(tmp_path):
+    """Loading the same Excel/sheet/row before or after switching groups must not reuse another group's DONE job."""
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=20, delayMax=40),
+        lookup_delay_sec=(0.02, 0.04),
+        typing_delay_ms=(5, 10),
+        empty_confirm_ms=150,
+        lookup_timeout_sec=4.0,
+        add_batch_size=5,
+        batch_rest_sec=(0.02, 0.04),
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    worker = WorkerThread(cmd_q, evt_q, cfg, data_dir=tmp_path / "data_groups", headless=True)
+    worker.start()
+
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
+
+        entries = [
+            ProcessedPhoneEntry("S1", 2, "1", "0375176768", "0375176768", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0336689440", "0336689440", "", "PENDING"),
+        ]
+        excel_in = tmp_path / "shared.xlsx"
+
+        # Simulate Bước 2 BEFORE Bước 3: load Excel with empty group_name first, then confirm Group A.
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=excel_in,
+                sheet="S1",
+                start_row=2,
+                group_name="",
+                entries=entries,
+                results_path=tmp_path / "res_a.xlsx",
+            )
+        )
+        cmd_q.put(CmdConfirmGroup())
+        grp_a, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+        assert grp_a.ok is True
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "READY")
+
+        cmd_q.put(CmdStart())
+        _, seen_a = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=20.0
+        )
+        assert [e for e in seen_a if isinstance(e, EvtStatsUpdated)][-1].counts.get("ADDED") == 2
+
+        # Switch to a different group & load the exact same Excel/sheet/start_row.
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=excel_in,
+                sheet="S1",
+                start_row=2,
+                group_name="Nhóm B Mới",
+                entries=entries,
+                results_path=tmp_path / "res_b.xlsx",
+            )
+        )
+        stats_b, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtStatsUpdated))
+        assert stats_b.counts.get("PENDING") == 2
+        assert stats_b.counts.get("ADDED", 0) == 0
+
+        # Switching back to Group A preserves Group A's DONE counts cleanly.
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=excel_in,
+                sheet="S1",
+                start_row=2,
+                group_name=grp_a.group_name,
+                entries=entries,
+                results_path=tmp_path / "res_a2.xlsx",
+            )
+        )
+        stats_a2, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtStatsUpdated))
+        assert stats_a2.counts.get("ADDED") == 2
+        assert stats_a2.counts.get("PENDING", 0) == 0
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+
+

@@ -61,8 +61,14 @@ class TammiAdderApp:
         self.config = config
 
         self.root.title(f"{strings_vi.WINDOW_TITLE} v{APP_VERSION}")
-        self.root.geometry("980x760")
-        self.root.minsize(860, 680)
+        screen_w = max(800, self.root.winfo_screenwidth())
+        screen_h = max(600, self.root.winfo_screenheight())
+        init_w = min(960, max(720, screen_w - 60))
+        init_h = min(700, max(540, screen_h - 90))
+        min_w = min(760, max(620, screen_w - 80))
+        min_h = min(500, max(440, screen_h - 120))
+        self.root.geometry(f"{init_w}x{init_h}")
+        self.root.minsize(min_w, min_h)
 
         self.worker_state = "IDLE"
         self.logged_in = False
@@ -84,11 +90,56 @@ class TammiAdderApp:
 
     # --- UI construction ---
 
+    def _make_scrollable_tab(self, title: str) -> ttk.Frame:
+        """Create a vertically scrollable notebook tab that adapts cleanly to laptop screens."""
+        outer = ttk.Frame(self.notebook)
+        self.notebook.add(outer, text=title)
+
+        canvas = tk.Canvas(outer, highlightthickness=0, borderwidth=0)
+        vbar = ttk.Scrollbar(outer, orient="vertical", command=canvas.yview)
+        canvas.configure(yscrollcommand=vbar.set)
+        vbar.pack(side="right", fill="y")
+        canvas.pack(side="left", fill="both", expand=True)
+
+        inner = ttk.Frame(canvas, padding=8)
+        win_id = canvas.create_window((0, 0), window=inner, anchor="nw")
+
+        def _sync_scrollregion(_event: Any = None) -> None:
+            canvas.configure(scrollregion=canvas.bbox("all"))
+
+        def _sync_width(event: Any) -> None:
+            canvas.itemconfigure(win_id, width=max(300, event.width))
+
+        inner.bind("<Configure>", _sync_scrollregion)
+        canvas.bind("<Configure>", _sync_width)
+
+        def _on_mousewheel(event: Any) -> None:
+            w = event.widget
+            # Keep mousewheel inside ScrolledText scrolling the log widget itself.
+            if isinstance(w, tk.Text):
+                return
+            canvas.yview_scroll(int(-1 * (event.delta / 120)), "units")
+
+        def _bind_wheel(_e: Any) -> None:
+            canvas.bind_all("<MouseWheel>", _on_mousewheel)
+
+        def _unbind_wheel(_e: Any) -> None:
+            canvas.unbind_all("<MouseWheel>")
+
+        outer.bind("<Enter>", _bind_wheel)
+        outer.bind("<Leave>", _unbind_wheel)
+        return inner
+
     def _build_ui(self) -> None:
-        # Warning banner at the very top (hidden by default)
-        self.banner_frame = tk.Frame(self.root, padx=12, pady=8)
+        # Warning banner at the very top (hidden by default; kept compact on small screens)
+        self.banner_frame = tk.Frame(self.root, padx=12, pady=6)
         self.banner_label = tk.Label(
-            self.banner_frame, text="", anchor="w", justify="left", font=("Segoe UI", 10, "bold")
+            self.banner_frame,
+            text="",
+            anchor="w",
+            justify="left",
+            wraplength=760,
+            font=("Segoe UI", 9, "bold"),
         )
         self.banner_label.pack(side="left", fill="x", expand=True)
         self.banner_action_btn = ttk.Button(
@@ -97,16 +148,23 @@ class TammiAdderApp:
         self._banner_action_mode = "retry"
 
         self.notebook = ttk.Notebook(self.root)
-        self.notebook.pack(fill="both", expand=True, padx=8, pady=8)
+        self.notebook.pack(fill="both", expand=True, padx=8, pady=6)
 
-        self.tab_main = ttk.Frame(self.notebook, padding=8)
-        self.tab_settings = ttk.Frame(self.notebook, padding=8)
-        self.notebook.add(self.tab_main, text=strings_vi.TAB_MAIN)
-        self.notebook.add(self.tab_settings, text=strings_vi.TAB_SETTINGS)
+        self.tab_main = self._make_scrollable_tab(strings_vi.TAB_MAIN)
+        self.tab_settings = self._make_scrollable_tab(strings_vi.TAB_SETTINGS)
 
         self._build_main_tab()
         self._build_settings_tab()
         self._refresh_button_states()
+
+        def _on_root_resize(event: Any) -> None:
+            if event.widget is not self.root:
+                return
+            wrap = max(360, event.width - 150)
+            self.banner_label.config(wraplength=wrap)
+            self.lbl_blocks.config(wraplength=max(360, event.width - 70))
+
+        self.root.bind("<Configure>", _on_root_resize)
 
     def _build_main_tab(self) -> None:
         # Step 1: Browser & Login
@@ -234,7 +292,7 @@ class TammiAdderApp:
         log_frame.pack(fill="both", expand=True)
 
         self.txt_logs = scrolledtext.ScrolledText(
-            log_frame, height=11, state="disabled", font=("Consolas", 9)
+            log_frame, height=8, state="disabled", font=("Consolas", 9)
         )
         self.txt_logs.pack(fill="both", expand=True, pady=(0, 6))
 
@@ -751,12 +809,22 @@ class TammiAdderApp:
 
         elif isinstance(evt, EvtGroupConfirmed):
             if evt.ok:
+                prev_group = self.confirmed_group_name
                 self.confirmed_group_name = evt.group_name
                 self.confirmed_member_count = evt.member_count
                 self.lbl_group_info.config(
                     text=f"{evt.group_name} ({evt.member_count} thành viên)",
                     foreground="#15803d",
                 )
+                if (
+                    prev_group
+                    and prev_group != evt.group_name
+                    and self.excel_path is not None
+                    and self.current_inspection is not None
+                ):
+                    self.results_path = default_results_path(
+                        self.excel_path, self.current_inspection.sheet_name
+                    )
             else:
                 messagebox.showwarning("Chưa xác nhận được nhóm", evt.error)
             self._refresh_button_states()
@@ -832,10 +900,16 @@ class TammiAdderApp:
         if level == "none" or not message:
             self.banner_frame.pack_forget()
             return
+        # Keep banner compact so long stack/call-log details never push controls off laptop screens.
+        compact = " ".join(part.strip() for part in message.splitlines() if part.strip())
+        if len(compact) > 220:
+            compact = compact[:200].rstrip() + "… (xem chi tiết ở Nhật ký bên dưới)"
+        wrap = max(360, (self.root.winfo_width() or 860) - 150)
+
         bg = "#fee2e2" if level == "red" else "#fef3c7"
         fg = "#991b1b" if level == "red" else "#92400e"
         self.banner_frame.config(bg=bg)
-        self.banner_label.config(text=message, bg=bg, fg=fg)
+        self.banner_label.config(text=compact, bg=bg, fg=fg, wraplength=wrap)
         self.banner_frame.pack(fill="x", before=self.notebook)
         if action_mode:
             self._banner_action_mode = action_mode
