@@ -35,6 +35,7 @@ class CmdLoadJob:
     group_name: str
     entries: list[Any]
     results_path: Path
+    phone_col_idx: int | None = None
 
 
 @dataclass(frozen=True)
@@ -107,6 +108,7 @@ class EvtStatsUpdated:
     current_row: int | None = None
     current_stt: str = ""
     max_row: int | None = None
+    is_recheck_phase: bool = False
 
 
 @dataclass(frozen=True)

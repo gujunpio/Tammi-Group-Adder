@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng Tammi Group Adder (Version 1.2)
+# Hướng dẫn sử dụng Tammi Group Adder (Version 1.3)
 
 Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm chat Tammi (`https://tammi.vn/chat`), tự động gom nhóm theo lô và tự động tạm nghỉ khi gặp giới hạn tìm kiếm.
 
@@ -7,7 +7,7 @@ Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm
 ## 1. Cài đặt nhanh trên máy khác (không cần cài Python)
 
 1. **Điều kiện máy tính:** Windows 10 hoặc Windows 11, đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
-2. **Tải & giải nén:** Chép file **`TammiAdder_v1.2.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
+2. **Tải & giải nén:** Chép file **`TammiAdder_v1.3.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
 3. **Mở phần mềm:** Mở thư mục vừa giải nén và nhấp đúp **`TammiAdder.exe`** (nhớ giữ nguyên cả thư mục `_internal` đi kèm cạnh file `.exe`, không tách riêng file `.exe` ra ngoài).
 4. **Cài đặt lần đầu trên máy mới:**
    - Nhấn **"Mở trình duyệt Tammi"** → tự đăng nhập tài khoản Tammi của máy đó (QR/OTP) 1 lần duy nhất; từ lần sau tool tự nhớ đăng nhập.
@@ -30,8 +30,9 @@ Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng 
    - Lần đầu sử dụng: đăng nhập Tammi bằng QR/OTP như bình thường (phiên đăng nhập sẽ được lưu lại cho các lần sau; tool không đọc hoặc lưu mật khẩu).
    - Nếu trạng thái chưa tự chuyển, nhấn **"Kiểm tra đăng nhập"** → hiện **"Đã đăng nhập"** màu xanh.
 
-2. **Bước 2 – Chọn file Excel:**
-   - Nhấn **"Chọn file Excel..."** và chọn file `.xlsx` danh sách SĐT.
+2. **Bước 2 – Chọn file Excel (hoặc dùng Phiên làm việc gần nhất):**
+   - Nếu muốn **chạy nối tiếp** danh sách hôm trước còn dang dở, xem thẻ **"Phiên làm việc gần nhất"** ở đầu màn hình (hiện rõ tên file, nhóm, dòng quét dở và số lượng đã xử lý) → bấm **"Nạp lại file & thông số"** để khôi phục nhanh rồi chọn đúng nhóm cũ ở Bước 3.
+   - Hoặc nhấn **"Chọn file Excel..."** và chọn file `.xlsx` danh sách SĐT mới.
    - Chọn **Sheet** cần chạy (tool tự nhận cột `SĐT` và cột `Đã quét` dù vị trí cột khác nhau giữa các sheet).
    - Kiểm tra ô **"Bắt đầu từ dòng"**: tool tự gợi ý dòng tiếp theo ngay sau ô có ghi chú cuối cùng trong cột `Đã quét`. Bạn có thể sửa số dòng nếu muốn.
    - Tool không sửa trực tiếp file Excel gốc của bạn.
@@ -53,9 +54,9 @@ Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng 
 
 Tammi không hiện thông báo lỗi khi bạn tìm kiếm quá nhiều, mà có thể âm thầm trả về *"Không tìm thấy kết quả"* (hoặc do danh sách có nhiều số cá nhân ẩn tìm kiếm).
 
-- **Biểu ngữ màu đỏ (Phát hiện không tìm thấy liên tiếp bất thường):** Khi gặp số lượt trượt liên tiếp hoặc tỉ lệ tìm thấy thấp hơn ngưỡng cài đặt, tool sẽ:
+- **Biểu ngữ màu đỏ (Phát hiện không tìm thấy liên tiếp bất thường):** Khi gặp số lượt trượt liên tiếp vượt ngưỡng cài đặt (mặc định 40 số, hoặc thăm dò nhanh 12 số ngay sau khi vừa nghỉ dậy mà vẫn trượt), tool sẽ:
   1. Lưu/thêm nốt những người đã tick hợp lệ,
-  2. Đánh dấu các số vừa trượt gần nhất (tối đa quét lại 1 lần) thành **`RECHECK`** để quét lại sau khi nghỉ (tránh lặp vô hạn với các số thật sự không tìm thấy),
+  2. Dời các số chưa có thông tin đó xuống **cuối danh sách** (trạng thái **`Chờ quét lại`**) để ưu tiên chạy tiếp danh sách chính trước, sau khi hết danh sách chính tool sẽ tự động quay lại quét lại các số chưa có thông tin / chưa xác định này (tối đa quét lại 1 lần để tránh lặp vô hạn),
   3. Tự nghỉ lần đầu theo thời gian cài đặt (mặc định **`15` phút**) có đồng hồ đếm ngược rồi tự chạy tiếp; nếu ngay sau đó lại trượt tiếp không có kết quả, thời gian nghỉ tự giãn dần (`15 → 15 → 30 → 30 → 60` phút). Bạn cũng có thể bấm **`Chạy tiếp`** bất cứ lúc nào.
 - **Biểu ngữ màu đỏ (Lỗi xác minh hoặc hết phiên đăng nhập):** Tool dừng hẳn và **không tự bấm Thêm lại** để tránh thêm trùng hoặc sai lệch. Hãy kiểm tra Chrome và thư mục log trước khi nhấn **"Tiếp tục"**.
 

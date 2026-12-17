@@ -62,14 +62,14 @@ class SleepGuard:
         try:
             prev = setter(ES_CONTINUOUS | ES_SYSTEM_REQUIRED)
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to enable Windows anti-sleep state: %s", exc)
+            logger.warning("Không thể bật chế độ chống ngủ Windows: %s", exc)
             return False
         if prev == 0:
-            logger.warning("SetThreadExecutionState(ES_SYSTEM_REQUIRED) returned 0.")
+            logger.warning("SetThreadExecutionState(ES_SYSTEM_REQUIRED) trả về 0.")
             return False
         self._active = True
         self._owner_thread_id = threading.get_ident()
-        logger.debug("Enabled Windows anti-sleep guard (thread=%s).", self._owner_thread_id)
+        logger.debug("Đã bật chế độ chống ngủ Windows (thread=%s).", self._owner_thread_id)
         return True
 
     def release(self) -> bool:
@@ -79,7 +79,7 @@ class SleepGuard:
         current_tid = threading.get_ident()
         if self._owner_thread_id is not None and current_tid != self._owner_thread_id:
             logger.warning(
-                "SleepGuard.release() called from thread %s != owner %s; skipping OS reset.",
+                "SleepGuard.release() được gọi từ thread %s != owner %s; bỏ qua reset OS.",
                 current_tid,
                 self._owner_thread_id,
             )
@@ -91,10 +91,10 @@ class SleepGuard:
         try:
             if setter is not None:
                 setter(ES_CONTINUOUS)
-            logger.debug("Released Windows anti-sleep guard (thread=%s).", current_tid)
+            logger.debug("Đã tắt chế độ chống ngủ Windows (thread=%s).", current_tid)
             return True
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Failed to release Windows anti-sleep state: %s", exc)
+            logger.warning("Không thể tắt chế độ chống ngủ Windows: %s", exc)
             return False
         finally:
             self._active = False

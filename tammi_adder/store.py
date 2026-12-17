@@ -291,15 +291,15 @@ class JobStore:
             return cur.rowcount
 
     def next_phone(self, job_id: int) -> PhoneRecord | None:
-        """Return next phone to process: RECHECK/UNVERIFIED first, then PENDING by row order."""
+        """Return next phone: UNVERIFIED -> PENDING by row order -> RECHECK last."""
         row = self._conn.execute(
             """
             SELECT * FROM phones
-            WHERE job_id = ? AND status IN ('RECHECK', 'UNVERIFIED', 'PENDING')
+            WHERE job_id = ? AND status IN ('UNVERIFIED', 'PENDING', 'RECHECK')
             ORDER BY
                 CASE status
-                    WHEN 'RECHECK' THEN 0
-                    WHEN 'UNVERIFIED' THEN 1
+                    WHEN 'UNVERIFIED' THEN 0
+                    WHEN 'PENDING' THEN 1
                     ELSE 2
                 END,
                 source_row ASC
@@ -319,6 +319,37 @@ class JobStore:
             (job_id,),
         ).fetchone()
         return row is not None
+
+    def has_non_recheck_work(self, job_id: int) -> bool:
+        """Return True if any UNVERIFIED or PENDING rows remain before final RECHECK phase."""
+        row = self._conn.execute(
+            """
+            SELECT 1 FROM phones
+            WHERE job_id = ? AND status IN ('UNVERIFIED', 'PENDING')
+            LIMIT 1
+            """,
+            (job_id,),
+        ).fetchone()
+        return row is not None
+
+    def requeue_unconfirmed_misses(self, job_id: int) -> int:
+        """Move stranded NO_ACCOUNT_UNCONFIRMED phones to RECHECK so end-of-run cleans them."""
+        now = local_now_iso()
+        with self._conn:
+            cur = self._conn.execute(
+                """
+                UPDATE phones
+                SET status = 'RECHECK',
+                    updated_at = ?,
+                    note = CASE
+                        WHEN note = '' THEN 'Tạm dừng giữa chừng — dời xuống quét lại ở cuối đợt'
+                        ELSE note
+                    END
+                WHERE job_id = ? AND status = 'NO_ACCOUNT_UNCONFIRMED'
+                """,
+                (now, job_id),
+            )
+            return cur.rowcount
 
     def update_phone_status(
         self,

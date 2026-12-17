@@ -166,7 +166,10 @@ def test_worker_happy_path_and_repeated_miss_finishes_cleanly(tmp_path):
         assert final_counts.get("ADDED") == 1
         assert final_counts.get("ALREADY_MEMBER") == 1
         assert final_counts.get("NO_ACCOUNT") == 3
-        assert stats_evts[-1].current_row == 6
+        # RECHECK rows (2..4) run strictly at the end AFTER main rows (5..6)
+        assert any(e.current_row == 6 for e in stats_evts)
+        assert stats_evts[-1].current_row == 4
+        assert any(e.is_recheck_phase for e in stats_evts)
         assert stats_evts[-1].max_row == 6
         assert results_xlsx.exists()
     finally:
@@ -410,7 +413,7 @@ def test_worker_skips_unknown_blank_account_and_exports_note(tmp_path):
         rows = list(ws.iter_rows(min_row=2, values_only=True))
         unknown_rows = [r for r in rows if r[3] == "0972341507"]
         assert len(unknown_rows) == 1
-        assert "UNKNOWN" in str(unknown_rows[0][5])
+        assert unknown_rows[0][5] == "Không xác định"
         assert unknown_rows[0][9]  # clear note populated in Ghi chú column
         wb.close()
     finally:
@@ -628,5 +631,110 @@ def test_worker_isolates_progress_across_different_groups(tmp_path):
     finally:
         cmd_q.put(CmdShutdown())
         worker.join(timeout=5.0)
+
+
+def test_worker_runs_pending_before_recheck_and_fast_probes(tmp_path):
+    """Verify RECHECK runs strictly after main PENDING queue and post-cooldown fast-probe triggers early."""
+    cfg = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=10, delayMax=20),
+        lookup_delay_sec=(0.01, 0.02),
+        typing_delay_ms=(2, 5),
+        empty_confirm_ms=80,
+        lookup_timeout_sec=4.0,
+        add_batch_size=5,
+        batch_rest_sec=(0.05, 0.05),
+        miss_streak_trigger=16,
+        window_size=40,
+        min_hit_rate=0.02,
+        cooldown_minutes=0,
+        auto_resume=False,
+    )
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    results_xlsx = tmp_path / "results_recheck.xlsx"
+
+    worker = WorkerThread(
+        cmd_q,
+        evt_q,
+        cfg,
+        data_dir=tmp_path / "data_fastprobe",
+        headless=True,
+    )
+    worker.start()
+    try:
+        cmd_q.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus) and e.logged_in)
+        cmd_q.put(CmdConfirmGroup())
+        grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+        assert grp.ok is True
+
+        # 16 empty + 14 empty + 1 valid tail (0375176768) = 31 rows
+        entries = [
+            ProcessedPhoneEntry("S1", i, str(i - 1), f"091111{i:04d}", f"091111{i:04d}", "", "PENDING")
+            for i in range(2, 32)
+        ] + [
+            ProcessedPhoneEntry("S1", 32, "31", "0375176768", "0375176768", "", "PENDING"),
+        ]
+        cmd_q.put(
+            CmdLoadJob(
+                input_path=tmp_path / "fastprobe.xlsx",
+                sheet="S1",
+                start_row=2,
+                group_name=grp.group_name,
+                entries=entries,
+                results_path=results_xlsx,
+            )
+        )
+        cmd_q.put(CmdStart())
+
+        # Pass 1: 16 misses trigger normal miss_streak=16 -> RECHECK=16, PENDING=15
+        _, seen1 = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "PAUSED_THROTTLED", timeout=25.0
+        )
+        s1 = [e for e in seen1 if isinstance(e, EvtStatsUpdated)][-1]
+        assert s1.counts.get("RECHECK") == 16
+        assert s1.counts.get("PENDING") == 15
+
+        # Pass 2 (post-cooldown): fast-probe must trigger early at 12 misses instead of 16 -> RECHECK=28, PENDING=3
+        from tammi_adder.events import CmdRetryThrottle
+
+        cmd_q.put(CmdRetryThrottle())
+        _, seen2 = _wait_for_event(
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "PAUSED_THROTTLED", timeout=25.0
+        )
+        s2 = [e for e in seen2 if isinstance(e, EvtStatsUpdated)][-1]
+        assert s2.counts.get("RECHECK") == 28
+        assert s2.counts.get("PENDING") == 3
+
+        # Pass 3: remaining 2 misses + valid tail (row 32) finish BEFORE any RECHECK runs, then RECHECK runs at end
+        cmd_q.put(CmdRetryThrottle())
+        all_stats = []
+        deadline = time.monotonic() + 35.0
+        done = False
+        while time.monotonic() < deadline and not done:
+            evt, batch_seen = _wait_for_event(
+                evt_q,
+                lambda e: isinstance(e, EvtStateChanged) and e.state in ("PAUSED_THROTTLED", "DONE"),
+                timeout=max(5.0, deadline - time.monotonic()),
+            )
+            all_stats.extend(e for e in batch_seen if isinstance(e, EvtStatsUpdated))
+            if evt.state == "PAUSED_THROTTLED":
+                cmd_q.put(CmdRetryThrottle())
+            elif evt.state == "DONE":
+                done = True
+        assert done is True
+        # Row 32 (PENDING) must be found & SELECTED before ANY RECHECK row is processed
+        selected_idx = next(idx for idx, s in enumerate(all_stats) if s.counts.get("SELECTED", 0) == 1)
+        assert all_stats[selected_idx].counts.get("RECHECK", 0) == 28
+        assert all_stats[selected_idx].counts.get("PENDING", 0) == 0
+        assert all_stats[-1].counts.get("RECHECK", 0) == 0
+        assert all_stats[-1].counts.get("ADDED", 0) == 1
+        assert all_stats[-1].counts.get("NO_ACCOUNT", 0) == 30
+        assert any(s.is_recheck_phase for s in all_stats)
+    finally:
+        cmd_q.put(CmdShutdown())
+        worker.join(timeout=5.0)
+
 
 

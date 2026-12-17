@@ -79,7 +79,7 @@ def test_prepare_phone_entries_dedupe_start_row_and_invalid():
         (5, "038483593", STATUS_INVALID),
         (6, "0977374629", "PENDING"),
     ]
-    assert "row 3" in summary.entries[2].note
+    assert "dòng 3" in summary.entries[2].note
 
 
 def test_digits_only():

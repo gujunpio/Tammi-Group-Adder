@@ -66,7 +66,7 @@ def capture_failure_artifacts(page: Page, logs_dir: Path, label: str) -> tuple[P
         page.screenshot(path=str(png_path), full_page=False)
         saved_png = png_path
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to capture failure screenshot: %s", exc)
+        logger.warning("Không thể chụp ảnh màn hình lỗi: %s", exc)
 
     try:
         dialog = selectors.add_member_dialog(page)
@@ -77,7 +77,7 @@ def capture_failure_artifacts(page: Page, logs_dir: Path, label: str) -> tuple[P
         html_path.write_text(snippet, encoding="utf-8")
         saved_html = html_path
     except Exception as exc:  # noqa: BLE001
-        logger.warning("Failed to capture failure HTML snippet: %s", exc)
+        logger.warning("Không thể lưu HTML đoạn lỗi: %s", exc)
 
     return saved_png, saved_html
 
@@ -118,7 +118,7 @@ class TammiPageDriver:
         if header_val is not None and panel_val is not None:
             if header_val != panel_val:
                 logger.warning(
-                    "Header member count (%d) differs from panel count (%d); using header.",
+                    "Số thành viên ở header (%d) khác bảng bên phải (%d); ưu tiên dùng số ở header.",
                     header_val,
                     panel_val,
                 )
@@ -127,13 +127,13 @@ class TammiPageDriver:
             return header_val
         if panel_val is not None:
             return panel_val
-        raise TammiPageError("Could not read group member count from header or panel")
+        raise TammiPageError("Không đọc được số lượng thành viên nhóm trên tiêu đề hoặc bảng bên phải")
 
     def read_group_info(self) -> GroupInfo:
         """Read the open group's title and member count."""
         title_loc = selectors.group_title(self.page)
         if title_loc.count() == 0 or not title_loc.is_visible():
-            raise TammiPageError("Group header title is not visible")
+            raise TammiPageError("Không thấy tiêu đề tên nhóm trên giao diện")
         name = title_loc.inner_text().strip()
         self.target_group_name = name
         count = self.read_member_count()
@@ -153,7 +153,7 @@ class TammiPageDriver:
         if (title_loc.count() == 0 or not title_loc.is_visible()) and self.target_group_name:
             chat_item = selectors.left_chat_item_by_name(self.page, self.target_group_name)
             if chat_item.count() > 0 and chat_item.is_visible():
-                logger.info("Re-opening target group %r from left chat list.", self.target_group_name)
+                logger.info("Đang mở lại nhóm mục tiêu %r từ danh sách trò chuyện bên trái.", self.target_group_name)
                 chat_item.click()
                 try:
                     title_loc.wait_for(state="visible", timeout=4000)
@@ -166,7 +166,7 @@ class TammiPageDriver:
         if title_loc.count() > 0 and title_loc.is_visible():
             info_btn = selectors.header_info_button(self.page)
             if info_btn.count() > 0 and info_btn.is_visible():
-                logger.info("Expanding right 'Thông tin chung' panel via header info button.")
+                logger.info("Đang mở bảng 'Thông tin chung' bên phải qua nút (i) ở header.")
                 info_btn.click()
                 try:
                     tile.wait_for(state="visible", timeout=3000)
@@ -186,7 +186,7 @@ class TammiPageDriver:
         if btn.count() > 0 and btn.is_visible():
             try:
                 btn.click(timeout=click_timeout)
-                logger.info("Confirmed discarding modal via 'Xác nhận' popup.")
+                logger.info("Đã bấm 'Xác nhận' để đóng hộp thoại hủy thêm thành viên.")
                 deadline = time.monotonic() + 1.0
                 while time.monotonic() < deadline:
                     if confirms.count() == 0 or not confirms.last.is_visible():
@@ -194,7 +194,7 @@ class TammiPageDriver:
                     self.page.wait_for_timeout(40)
                 return True
             except Exception as exc:  # noqa: BLE001
-                logger.debug("Confirm-cancel 'Xác nhận' click failed: %s", exc)
+                logger.debug("Bấm nút 'Xác nhận' đóng modal thất bại: %s", exc)
         return False
 
     def open_modal(self, timeout_ms: int = 8000) -> None:
@@ -203,12 +203,12 @@ class TammiPageDriver:
         if self.is_modal_open():
             return
         if not self.is_logged_in(timeout_ms=2000):
-            raise SessionExpiredError("Tammi session is not logged in")
+            raise SessionExpiredError("Tài khoản Tammi chưa đăng nhập")
 
         self._ensure_group_and_panel_open()
         tile = selectors.add_people_tile(self.page)
         if tile.count() == 0 or not tile.is_visible():
-            raise TammiPageError("'Thêm người' button is not visible on the right panel")
+            raise TammiPageError("Không thấy nút 'Thêm người' ở bảng bên phải")
 
         dialogs = selectors.add_member_dialogs(self.page)
         per_try_ms = max(6000, timeout_ms)
@@ -227,7 +227,7 @@ class TammiPageDriver:
                 return
             except Exception:  # noqa: BLE001
                 if attempt == 0:
-                    logger.warning("Modal did not open after clicking 'Thêm người'; retrying.")
+                    logger.warning("Hộp thoại 'Thêm thành viên' chưa mở sau khi bấm 'Thêm người'; đang thử lại.")
                     continue
                 raise
 
@@ -267,19 +267,19 @@ class TammiPageDriver:
                     cancel_btn.click(timeout=click_timeout)
                     dismissed = _wait_dismissed()
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Modal 'Hủy' click failed (%s); trying close icon.", exc)
+                    logger.debug("Bấm nút 'Hủy' modal thất bại (%s); thử bấm nút đóng (X).", exc)
 
             if not dismissed and close_btn.count() > 0 and close_btn.is_visible():
                 try:
                     close_btn.click(timeout=click_timeout)
                     dismissed = _wait_dismissed()
                 except Exception as exc:  # noqa: BLE001
-                    logger.debug("Modal close icon click failed (%s); pressing Escape.", exc)
+                    logger.debug("Bấm nút đóng (X) modal thất bại (%s); thử bấm phím Escape.", exc)
 
             if not dismissed:
                 self.page.keyboard.press("Escape")
                 if not _wait_dismissed():
-                    raise TammiPageError("Timed out closing 'Thêm thành viên' modal")
+                    raise TammiPageError("Hết thời gian chờ đóng hộp thoại 'Thêm thành viên'")
 
     def selected_count(self) -> int:
         """Return the N in 'Đã chọn (N)' inside the open modal (0 if hidden)."""
@@ -367,7 +367,7 @@ class TammiPageDriver:
             if digits_only(inp.input_value()) == target_digits:
                 return last_keystroke_at
             logger.debug(
-                "Search input mismatch after typing %s (got=%r, attempt=%d); retrying.",
+                "Ô tìm kiếm bị lệch sau khi gõ %s (nhận được=%r, lần=%d); đang thử gõ lại.",
                 phone,
                 inp.input_value(),
                 attempt + 1,
@@ -571,7 +571,7 @@ class TammiPageDriver:
 
         while time.monotonic() < deadline:
             if not self.is_modal_open():
-                raise TammiPageError("Modal closed unexpectedly during lookup")
+                raise TammiPageError("Hộp thoại 'Thêm thành viên' bất ngờ bị đóng trong lúc tìm kiếm")
 
             state = self._inspect_dialog_state(dialog, target_digits)
             match = state.get("match")
@@ -632,11 +632,11 @@ class TammiPageDriver:
         target_digits = digits_only(phone)
         card = self._find_matching_card(dialog, target_digits)
         if card is None:
-            raise TammiPageError(f"Result card for {phone} disappeared before ticking")
+            raise TammiPageError(f"Thẻ kết quả của số {phone} biến mất trước khi tick chọn")
         if self._is_card_already_member(card):
-            raise TammiPageError(f"Refusing to tick already-member row for {phone}")
+            raise TammiPageError(f"Từ chối tick vì {phone} đã là thành viên nhóm")
         if self._is_card_checked(card):
-            raise TammiPageError(f"Checkbox for {phone} is already checked; refusing to uncheck")
+            raise TammiPageError(f"Ô chọn của {phone} đã được tick sẵn; từ chối bỏ chọn")
 
         before = self.selected_count()
         wrapper = selectors.card_checkbox_wrapper(card)
@@ -656,8 +656,8 @@ class TammiPageDriver:
             self.page.wait_for_timeout(80)
 
         raise TammiPageError(
-            f"Selection count did not increase by 1 after ticking {phone} "
-            f"(before={before}, after={self.selected_count()})"
+            f"Số lượng đã chọn không tăng thêm 1 sau khi tick {phone} "
+            f"(trước={before}, sau={self.selected_count()})"
         )
 
     def commit_batch(
@@ -675,14 +675,14 @@ class TammiPageDriver:
         actual_selected = self.selected_count()
         if actual_selected <= 0 or actual_selected != expected_selected:
             raise TammiPageError(
-                f"Selection count mismatch before commit: expected={expected_selected}, actual={actual_selected}"
+                f"Số lượng đã chọn trước khi bấm Thêm bị lệch: dự kiến={expected_selected}, thực tế={actual_selected}"
             )
 
         before_count = self.read_member_count()
         add_btn = selectors.dialog_add_button(dialog)
         add_btn.wait_for(state="visible", timeout=5000)
         if add_btn.is_disabled():
-            raise TammiPageError("Dialog 'Thêm' button is unexpectedly disabled")
+            raise TammiPageError("Nút 'Thêm' trong hộp thoại bất ngờ bị vô hiệu hóa")
 
         add_btn.click()
         dialog.wait_for(state="hidden", timeout=int(close_timeout_sec * 1000))
@@ -705,7 +705,7 @@ class TammiPageDriver:
     def recover_ui(self, max_attempts: int = 3) -> bool:
         """Reset modal state cleanly by closing any open modal before reopening."""
         if not self.is_logged_in(timeout_ms=2000):
-            raise SessionExpiredError("Tammi session expired")
+            raise SessionExpiredError("Phiên đăng nhập Tammi đã hết hạn")
 
         for attempt in range(1, max_attempts + 1):
             try:
@@ -715,11 +715,11 @@ class TammiPageDriver:
                 self.open_modal(timeout_ms=6000)
                 if self.selected_count() == 0:
                     return True
-                logger.warning("Modal reopened with non-zero selections (%d); retrying close.", self.selected_count())
+                logger.warning("Modal mở lại vẫn còn %d người đang chọn; đang thử đóng lại.", self.selected_count())
             except SessionExpiredError:
                 raise
             except Exception as exc:  # noqa: BLE001
-                logger.warning("UI recovery attempt %d/%d failed: %s", attempt, max_attempts, exc)
+                logger.warning("Khôi phục giao diện lần %d/%d thất bại: %s", attempt, max_attempts, exc)
 
         capture_failure_artifacts(self.page, self.logs_dir, "ui_recovery_failed")
         return False

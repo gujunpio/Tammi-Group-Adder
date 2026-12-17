@@ -30,6 +30,27 @@ class QueueRingLogHandler(logging.Handler):
             self.handleError(record)
 
 
+_LEVEL_VI = {
+    "DEBUG": "CHI TIẾT",
+    "INFO": "THÔNG BÁO",
+    "WARNING": "CẢNH BÁO",
+    "ERROR": "LỖI",
+    "CRITICAL": "NGHIÊM TRỌNG",
+}
+
+
+class VietnameseLogFormatter(logging.Formatter):
+    """Formats log records with Vietnamese severity labels."""
+
+    def format(self, record: logging.LogRecord) -> str:
+        orig = record.levelname
+        record.levelname = _LEVEL_VI.get(orig, orig)
+        try:
+            return super().format(record)
+        finally:
+            record.levelname = orig
+
+
 def setup_logging(
     event_queue: queue.Queue | None = None,
     logs_dir: Path | None = None,
@@ -45,8 +66,8 @@ def setup_logging(
     logger.handlers.clear()
     logger.propagate = False
 
-    formatter = logging.Formatter(
-        fmt="%(asctime)s [%(levelname)s] %(name)s: %(message)s",
+    formatter = VietnameseLogFormatter(
+        fmt="%(asctime)s [%(levelname)s] %(message)s",
         datefmt="%Y-%m-%d %H:%M:%S",
     )
 

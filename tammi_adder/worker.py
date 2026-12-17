@@ -16,7 +16,7 @@ from playwright.sync_api import BrowserContext, Page, sync_playwright
 
 from tammi_adder import strings_vi
 from tammi_adder.config import AppConfig
-from tammi_adder.detector import RateLimitDetector
+from tammi_adder.detector import DetectorDecision, RateLimitDetector
 from tammi_adder.events import (
     CmdCheckLogin,
     CmdConfirmGroup,
@@ -38,8 +38,9 @@ from tammi_adder.events import (
     EvtStatsUpdated,
 )
 from tammi_adder.excel_io import write_results_workbook
-from tammi_adder.paths import get_db_dir, get_logs_dir, get_profile_dir
+from tammi_adder.paths import get_db_dir, get_logs_dir, get_profile_dir, get_recent_sessions_path
 from tammi_adder.power import SleepGuard
+from tammi_adder.sessions import RecentSession, record_recent_session
 from tammi_adder.store import JobRecord, JobStore
 from tammi_adder.tammi_page import (
     SessionExpiredError,
@@ -102,8 +103,10 @@ class WorkerThread(threading.Thread):
         self._job: JobRecord | None = None
         self._pending_load_cmd: CmdLoadJob | None = None
         self._confirmed_group_name: str = ""
+        self._phone_col_idx: int | None = None
         self._results_path: Path | None = None
         self._detector: RateLimitDetector | None = None
+        self._last_session_saved_at: float = 0.0
 
         self._selected_phones: list[str] = []
         self._current_source_row: int | None = None
@@ -113,12 +116,14 @@ class WorkerThread(threading.Thread):
         self._lookups_day = date.today()
         self._quota_timestamps: deque[float] = deque()
         self._consecutive_cooldowns = 0
+        self._probing_after_cooldown = False
+        self._recheck_phase_logged = False
         self._sleep_guard = SleepGuard()
 
     # --- Public lifecycle ---
 
     def run(self) -> None:
-        logger.info("Worker thread started.")
+        logger.info("Luồng xử lý nền đã khởi động.")
         try:
             while not self._shutdown_requested:
                 try:
@@ -127,12 +132,12 @@ class WorkerThread(threading.Thread):
                     continue
                 self._handle_command(cmd)
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Fatal error in worker thread: %s", exc)
+            logger.exception("Lỗi nghiêm trọng ở luồng xử lý: %s", exc)
             self._emit(EvtError(message=f"{strings_vi.BANNER_UI_ERROR} ({exc})"))
         finally:
             self._sleep_guard.release()
             self._cleanup()
-            logger.info("Worker thread exited.")
+            logger.info("Luồng xử lý nền đã dừng.")
 
     # --- Event & state helpers ---
 
@@ -151,12 +156,73 @@ class WorkerThread(threading.Thread):
 
     def _set_state(self, new_state: str, detail: str = "") -> None:
         if self.state != new_state:
-            logger.info("State transition: %s -> %s %s", self.state, new_state, detail)
+            src_vi = strings_vi.STATE_LABELS.get(self.state, self.state)
+            dst_vi = strings_vi.STATE_LABELS.get(new_state, new_state)
+            suffix = f" ({detail})" if detail else ""
+            logger.info("Trạng thái: %s -> %s%s", src_vi, dst_vi, suffix)
             if self._store is not None and self._job is not None:
-                self._store.log_event(self._job.id, "INFO", "STATE", f"{self.state} -> {new_state} {detail}".strip())
+                self._store.log_event(self._job.id, "INFO", "STATE", f"{src_vi} -> {dst_vi}{suffix}")
         self.state = new_state
         self._sync_sleep_guard()
         self._emit(EvtStateChanged(state=new_state, detail=detail))
+        if new_state != "RUNNING":
+            self._save_recent_session(force=True)
+
+    def _save_recent_session(
+        self,
+        *,
+        counts: dict[str, int] | None = None,
+        last_row: int | None = None,
+        last_stt: str = "",
+        max_row: int | None = None,
+        force: bool = False,
+    ) -> None:
+        if self._store is None or self._job is None:
+            return
+        now_mono = time.monotonic()
+        if not force and (now_mono - self._last_session_saved_at) < 5.0:
+            return
+        if counts is None:
+            counts = self._store.get_status_counts(self._job.id)
+        if max_row is None and last_row is None:
+            db_row, db_stt, db_max = self._store.get_row_bounds(self._job.id)
+            last_row = self._current_source_row if self._current_source_row is not None else db_row
+            last_stt = self._current_stt if self._current_source_row is not None else db_stt
+            max_row = db_max
+
+        added = counts.get("ADDED", 0)
+        already = counts.get("ALREADY_MEMBER", 0)
+        no_acc = counts.get("NO_ACCOUNT", 0) + counts.get("NO_ACCOUNT_UNCONFIRMED", 0)
+        unknown = counts.get("UNKNOWN", 0)
+        recheck = counts.get("RECHECK", 0) + counts.get("UNVERIFIED", 0)
+        err = counts.get("ERROR", 0)
+        selected = counts.get("SELECTED", 0)
+        pending = counts.get("PENDING", 0)
+        processed = added + already + no_acc + unknown + err + selected
+        total_lookup = processed + recheck + pending
+
+        sess = RecentSession(
+            input_path=self._job.input_path,
+            sheet=self._job.sheet,
+            start_row=self._job.start_row,
+            group_name=self._job.group_name,
+            phone_col_idx=self._phone_col_idx,
+            results_path=str(self._results_path or ""),
+            last_row=last_row,
+            last_stt=last_stt,
+            max_row=max_row,
+            processed=processed,
+            total_lookup=total_lookup,
+            added=added,
+            recheck=recheck,
+            pending=pending,
+            state=self.state,
+        )
+        try:
+            record_recent_session(sess, path=get_recent_sessions_path(self.data_dir))
+            self._last_session_saved_at = now_mono
+        except OSError:
+            pass
 
     def _emit_stats(self) -> None:
         if self._store is None or self._job is None:
@@ -168,6 +234,17 @@ class WorkerThread(threading.Thread):
         last_row, last_stt, max_row = self._store.get_row_bounds(self._job.id)
         cur_row = self._current_source_row if self._current_source_row is not None else last_row
         cur_stt = self._current_stt if self._current_source_row is not None else last_stt
+        is_recheck_phase = (
+            not self._store.has_non_recheck_work(self._job.id)
+            and self._store.has_pending_work(self._job.id)
+        )
+        self._save_recent_session(
+            counts=counts,
+            last_row=cur_row,
+            last_stt=cur_stt,
+            max_row=max_row,
+            force=(self.state != "RUNNING"),
+        )
         self._emit(
             EvtStatsUpdated(
                 counts=counts,
@@ -178,6 +255,7 @@ class WorkerThread(threading.Thread):
                 current_row=cur_row,
                 current_stt=cur_stt,
                 max_row=max_row,
+                is_recheck_phase=is_recheck_phase,
             )
         )
 
@@ -188,9 +266,9 @@ class WorkerThread(threading.Thread):
         written, used_fallback = write_results_workbook(rows, self._results_path)
         self._results_path = written
         if used_fallback:
-            logger.warning("Results file was locked; wrote fallback file: %s", written)
+            logger.warning("File kết quả đang bị khóa; đã ghi sang file dự phòng: %s", written)
         else:
-            logger.info("Exported results workbook (%d rows) to %s", len(rows), written)
+            logger.info("Đã xuất file kết quả (%d dòng) tới %s", len(rows), written)
 
     # --- Command dispatch ---
 
@@ -209,7 +287,8 @@ class WorkerThread(threading.Thread):
                     miss_streak_trigger=self.config.miss_streak_trigger,
                     lookups_since_last_throttle=self._detector.lookups_since_last_throttle,
                 )
-            logger.info("Updated worker config (preset=%s).", self.config.preset)
+            preset_vi = strings_vi.PRESET_LABELS.get(self.config.preset, self.config.preset)
+            logger.info("Đã cập nhật cấu hình chạy (chế độ: %s).", preset_vi)
             return
 
         if isinstance(cmd, CmdLaunchBrowser):
@@ -268,11 +347,11 @@ class WorkerThread(threading.Thread):
                 self._context = self._pw.chromium.launch_persistent_context(**kwargs)
                 self._page = self._context.pages[0] if self._context.pages else self._context.new_page()
                 self._driver = TammiPageDriver(self._page, self.logs_dir)
-                logger.info("Launched browser (channel=%s, headless=%s)", ch, self.headless)
+                logger.info("Đã mở trình duyệt (trình=%s, ẩn=%s)", ch or "chromium", "Có" if self.headless else "Không")
                 return
             except Exception as exc:  # noqa: BLE001
                 last_exc = exc
-                logger.warning("Browser launch failed for channel=%s: %s", ch, exc)
+                logger.warning("Không mở được trình duyệt (%s): %s", ch, exc)
 
         raise RuntimeError(f"{strings_vi.ERR_NO_BROWSER} ({last_exc})")
 
@@ -292,7 +371,7 @@ class WorkerThread(threading.Thread):
             if logged_in and self.state == "IDLE":
                 self._set_state("LOGGED_IN")
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Failed to launch browser: %s", exc)
+            logger.exception("Lỗi khi mở trình duyệt: %s", exc)
             self._emit(EvtError(message=str(exc)))
 
     def _cmd_check_login(self) -> None:
@@ -320,7 +399,7 @@ class WorkerThread(threading.Thread):
             info = self._driver.read_group_info()
             self._confirmed_group_name = info.name.strip()
             self._driver.target_group_name = self._confirmed_group_name
-            logger.info("Confirmed group: %r (%d members)", self._confirmed_group_name, info.member_count)
+            logger.info("Đã xác nhận nhóm: '%s' (%d thành viên)", self._confirmed_group_name, info.member_count)
             self._emit(
                 EvtGroupConfirmed(
                     ok=True, group_name=self._confirmed_group_name, member_count=info.member_count
@@ -333,7 +412,7 @@ class WorkerThread(threading.Thread):
             else:
                 self._set_state("LOGGED_IN")
         except Exception as exc:  # noqa: BLE001
-            logger.warning("Group confirmation failed: %s", exc)
+            logger.warning("Chưa xác nhận được nhóm: %s", exc)
             self._emit(
                 EvtGroupConfirmed(
                     ok=False,
@@ -381,8 +460,12 @@ class WorkerThread(threading.Thread):
             self._store.seed_entries(self._job.id, cmd.entries)
         reverted = self._store.reset_selected_to_pending(self._job.id)
         if reverted:
-            logger.info("Reverted %d uncommitted SELECTED phones back to PENDING.", reverted)
+            logger.info("Đã hoàn trả %d số Đang chọn chưa bấm Thêm về Chờ quét.", reverted)
+        requeued = self._store.requeue_unconfirmed_misses(self._job.id)
+        if requeued:
+            logger.info("Đã dời %d số chưa có thông tin từ lần trước xuống cuối đợt để quét lại.", requeued)
 
+        self._phone_col_idx = cmd.phone_col_idx
         self._results_path = cmd.results_path
         if self._driver is not None and group_name:
             self._driver.target_group_name = group_name
@@ -393,14 +476,16 @@ class WorkerThread(threading.Thread):
         )
         self._selected_phones.clear()
         self._consecutive_cooldowns = 0
+        self._probing_after_cooldown = False
+        self._recheck_phase_logged = False
         self._current_source_row = None
         self._current_stt = ""
         logger.info(
-            "Loaded job id=%d for group=%r (created=%s, db=%s)",
+            "Đã nạp dữ liệu công việc (mã=%d, nhóm='%s', tạo mới=%s, CSDL=%s)",
             self._job.id,
             group_name,
-            created,
-            db_path,
+            "Có" if created else "Không",
+            db_path.name,
         )
         self._emit_stats()
         if self._driver is not None and self._driver.is_logged_in(timeout_ms=1000):
@@ -416,7 +501,7 @@ class WorkerThread(threading.Thread):
             self._job = None
             self._results_path = cmd.results_path
             self._emit_preview_stats(cmd)
-            logger.info("Staged Excel rows (%s, start_row=%d); waiting for group confirmation.", cmd.sheet, cmd.start_row)
+            logger.info("Đã nạp danh sách Excel (%s, từ dòng %d); đang chờ xác nhận nhóm.", cmd.sheet, cmd.start_row)
             return
         self._load_job_internal(cmd, group_name=effective_group)
 
@@ -517,21 +602,23 @@ class WorkerThread(threading.Thread):
         try:
             verified, before, after = self._driver.commit_batch(len(batch))
         except Exception as exc:  # noqa: BLE001
-            logger.exception("Commit batch failed with UI error: %s", exc)
+            logger.exception("Lỗi giao diện khi bấm nút Thêm: %s", exc)
             capture_failure_artifacts(self._page, self.logs_dir, "commit_exception")  # type: ignore[arg-type]
             self._store.bulk_update_status(
-                self._job.id, batch, "UNVERIFIED", note=f"Commit error: {exc}"
+                self._job.id, batch, "UNVERIFIED", note=f"Lỗi khi bấm Thêm: {exc}"
             )
             self._selected_phones.clear()
             self._export_results()
             self._emit_stats()
             self._emit(EvtBanner(level="red", message=strings_vi.BANNER_VERIFY_FAILED))
-            self._set_state("PAUSED_ERROR", "Commit failed")
+            self._set_state("PAUSED_ERROR", "Lỗi khi bấm Thêm")
             return False
 
         if verified:
-            self._store.bulk_update_status(self._job.id, batch, "ADDED", note=f"{before}->{after}")
-            logger.info("Batch committed & verified: +%d (%d -> %d)", len(batch), before, after)
+            self._store.bulk_update_status(
+                self._job.id, batch, "ADDED", note=f"Thêm thành công ({before} -> {after})"
+            )
+            logger.info("Đã thêm nhóm thành công: +%d thành viên (%d -> %d)", len(batch), before, after)
             self._selected_phones.clear()
             self._emit_stats()
             return True
@@ -541,11 +628,11 @@ class WorkerThread(threading.Thread):
             self._job.id,
             batch,
             "UNVERIFIED",
-            note=f"Expected {before}+{len(batch)}, got {after}",
+            note=f"Dự kiến {before}+{len(batch)} thành viên, thực tế {after}",
         )
         self._selected_phones.clear()
         logger.error(
-            "Batch verification mismatch: before=%d, selected=%d, after=%s",
+            "Không khớp số lượng thành viên sau khi thêm: trước=%d, đã chọn=%d, sau=%s",
             before,
             len(batch),
             after,
@@ -553,7 +640,7 @@ class WorkerThread(threading.Thread):
         self._export_results()
         self._emit_stats()
         self._emit(EvtBanner(level="red", message=strings_vi.BANNER_VERIFY_FAILED))
-        self._set_state("PAUSED_ERROR", "Member count mismatch")
+        self._set_state("PAUSED_ERROR", "Lệch số thành viên sau khi thêm")
         return False
 
     def _enforce_caps_and_quota(self) -> bool:
@@ -565,9 +652,9 @@ class WorkerThread(threading.Thread):
 
         if self.config.daily_cap_lookups > 0 and self._lookups_today >= self.config.daily_cap_lookups:
             msg = strings_vi.BANNER_DAILY_CAP.format(cap=self.config.daily_cap_lookups)
-            logger.warning("Daily lookup cap reached (%d).", self.config.daily_cap_lookups)
+            logger.warning("Đã chạm giới hạn lượt quét trong ngày (%d lượt).", self.config.daily_cap_lookups)
             self._emit(EvtBanner(level="amber", message=msg))
-            self._set_state("PAUSED_USER", "Daily cap reached")
+            self._set_state("PAUSED_USER", "Đạt giới hạn lượt quét ngày")
             return False
 
         pq = self.config.proactive_quota
@@ -616,7 +703,9 @@ class WorkerThread(threading.Thread):
         self._pause_requested = False
         self._stop_requested = False
         self._store.reset_selected_to_pending(self._job.id)
+        self._store.requeue_unconfirmed_misses(self._job.id)
         self._selected_phones.clear()
+        self._recheck_phase_logged = False
         self._set_state("RUNNING")
 
         while self.state == "RUNNING" and not self._shutdown_requested:
@@ -645,6 +734,14 @@ class WorkerThread(threading.Thread):
                 self._set_state("DONE")
                 break
 
+            if phone_rec.status == "RECHECK" and not self._recheck_phase_logged:
+                self._recheck_phase_logged = True
+                recheck_total = self._store.get_status_counts(self._job.id).get("RECHECK", 0)
+                logger.info(
+                    "Đã quét xong danh sách chính — tự động chuyển sang quét lại %d số chưa có thông tin / chưa xác định ở cuối đợt.",
+                    recheck_total,
+                )
+
             self._current_source_row = phone_rec.source_row
             self._current_stt = phone_rec.stt
             self._emit_stats()
@@ -658,7 +755,7 @@ class WorkerThread(threading.Thread):
                     timeout_sec=self.config.lookup_timeout_sec,
                 )
                 if outcome.status == "TIMEOUT":
-                    logger.warning("Lookup timeout for %s; retrying once.", phone_rec.phone)
+                    logger.warning("Quá thời gian tìm kiếm %s; thử lại 1 lần.", phone_rec.phone)
                     outcome = self._driver.lookup(
                         phone_rec.phone,
                         typing_delay_ms=self.config.typing_delay_ms,
@@ -669,17 +766,17 @@ class WorkerThread(threading.Thread):
                 self._store.reset_selected_to_pending(self._job.id)
                 self._selected_phones.clear()
                 self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
-                self._set_state("PAUSED_ERROR", "Session expired")
+                self._set_state("PAUSED_ERROR", "Hết phiên đăng nhập")
                 break
             except Exception as exc:  # noqa: BLE001
-                logger.warning("UI error during lookup(%s): %s", phone_rec.phone, exc)
+                logger.warning("Lỗi giao diện khi tìm %s: %s", phone_rec.phone, exc)
                 try:
                     recovered = self._driver.recover_ui()
                 except SessionExpiredError:
                     self._store.reset_selected_to_pending(self._job.id)
                     self._selected_phones.clear()
                     self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
-                    self._set_state("PAUSED_ERROR", "Session expired")
+                    self._set_state("PAUSED_ERROR", "Hết phiên đăng nhập")
                     break
                 if recovered:
                     # Modal selections were lost on recovery, reset uncommitted SELECTED.
@@ -700,7 +797,7 @@ class WorkerThread(threading.Thread):
                     self._job.id,
                     phone_rec.phone,
                     "ERROR",
-                    note="Lookup timed out twice",
+                    note="Quá thời gian tìm kiếm 2 lần liên tiếp",
                     increment_attempts=True,
                 )
                 try:
@@ -708,7 +805,7 @@ class WorkerThread(threading.Thread):
                         self._store.reset_selected_to_pending(self._job.id)
                         self._selected_phones.clear()
                         self._emit(EvtBanner(level="red", message=strings_vi.BANNER_UI_ERROR))
-                        self._set_state("PAUSED_ERROR", "Lookup timeout recovery failed")
+                        self._set_state("PAUSED_ERROR", "Không khôi phục được sau quá thời gian tìm kiếm")
                         break
                     self._store.reset_selected_to_pending(self._job.id)
                     self._selected_phones.clear()
@@ -717,7 +814,7 @@ class WorkerThread(threading.Thread):
                     self._store.reset_selected_to_pending(self._job.id)
                     self._selected_phones.clear()
                     self._emit(EvtBanner(level="red", message=strings_vi.BANNER_SESSION_EXPIRED))
-                    self._set_state("PAUSED_ERROR", "Session expired")
+                    self._set_state("PAUSED_ERROR", "Hết phiên đăng nhập")
                     break
 
             # Classify result and record in DB + RateLimitDetector
@@ -729,7 +826,7 @@ class WorkerThread(threading.Thread):
                 try:
                     self._driver.tick_current(phone_rec.phone)
                 except Exception as exc:  # noqa: BLE001
-                    logger.warning("Tick failed for %s: %s", phone_rec.phone, exc)
+                    logger.warning("Không thể tick chọn %s: %s", phone_rec.phone, exc)
                     capture_failure_artifacts(self._page, self.logs_dir, "tick_failed")  # type: ignore[arg-type]
                     self._store.update_phone_status(
                         self._job.id, phone_rec.phone, "ERROR", note=str(exc), increment_attempts=True
@@ -749,12 +846,14 @@ class WorkerThread(threading.Thread):
                 )
                 self._selected_phones.append(phone_rec.phone)
                 self._consecutive_cooldowns = 0
+                self._probing_after_cooldown = False
                 decision = self._detector.record_lookup(phone_rec.phone, hit=True)
                 if decision.confirmed_no_account:
                     self._store.bulk_update_status(self._job.id, decision.confirmed_no_account, "NO_ACCOUNT")
 
             elif outcome.status == "ALREADY_MEMBER":
                 self._consecutive_cooldowns = 0
+                self._probing_after_cooldown = False
                 self._store.update_phone_status(
                     self._job.id,
                     phone_rec.phone,
@@ -768,6 +867,7 @@ class WorkerThread(threading.Thread):
 
             elif outcome.status == "UNKNOWN":
                 self._consecutive_cooldowns = 0
+                self._probing_after_cooldown = False
                 self._store.update_phone_status(
                     self._job.id,
                     phone_rec.phone,
@@ -787,19 +887,36 @@ class WorkerThread(threading.Thread):
                     increment_attempts=True,
                 )
                 decision = self._detector.record_lookup(phone_rec.phone, hit=False)
+                # Fast-probe after cooldown: if 12 misses occur with 0 hits since resume, re-enter cooldown early.
+                fast_limit = min(12, self.config.miss_streak_trigger)
+                if (
+                    not decision.suspect
+                    and self._probing_after_cooldown
+                    and self._detector.miss_streak >= fast_limit
+                ):
+                    decision = DetectorDecision(
+                        suspect=True,
+                        reason=f"thăm dò nhanh sau nghỉ: trượt {self._detector.miss_streak}>={fast_limit} số (0 tìm thấy)",
+                    )
 
+            status_vi = {
+                "TICKABLE": "Có thể thêm",
+                "ALREADY_MEMBER": "Đã trong nhóm",
+                "UNKNOWN": "Không xác định",
+                "EMPTY": "Không thấy",
+            }.get(outcome.status, outcome.status)
             logger.info(
-                "Lookup %s -> %s (selected=%d, streak=%d, hit_rate=%s)",
+                "Tra cứu %s -> %s (đã chọn=%d, trượt liên tiếp=%d, tỉ lệ thấy=%s)",
                 phone_rec.phone,
-                outcome.status,
+                status_vi,
                 len(self._selected_phones),
                 self._detector.miss_streak,
-                f"{self._detector.rolling_hit_rate:.0%}" if self._detector.rolling_hit_rate is not None else "n/a",
+                f"{self._detector.rolling_hit_rate:.0%}" if self._detector.rolling_hit_rate is not None else "chưa có",
             )
 
-            # Check detector suspicion (cooldown without canary lookup)
+            # Check detector suspicion (cooldown then push RECHECK to end of queue)
             if decision.suspect:
-                logger.warning("Detector suspicion fired: %s", decision.reason)
+                logger.warning("Cảnh báo nghi giới hạn tìm kiếm (%s)", decision.reason)
                 resolution = self._detector.resolve_suspicion(throttled=True)
                 attempts_map = self._store.get_phone_attempts(
                     self._job.id, resolution.affected_phones
@@ -811,7 +928,7 @@ class WorkerThread(threading.Thread):
                     p for p in resolution.affected_phones if attempts_map.get(p, 1) >= 2
                 ]
                 logger.warning(
-                    "Suspicion after %d lookups; marking %d RECHECK and %d NO_ACCOUNT.",
+                    "Sau %d lượt quét: dời %d số chưa có thông tin xuống cuối đợt để quét lại, chốt %d số Không có tài khoản.",
                     resolution.lookups_before_throttle,
                     len(recheck_phones),
                     len(confirmed_no_account),
@@ -821,7 +938,7 @@ class WorkerThread(threading.Thread):
                         self._job.id,
                         recheck_phones,
                         "RECHECK",
-                        note="Suspected rate-limit false miss",
+                        note="Nghi giới hạn tìm kiếm — dời xuống quét lại ở cuối đợt",
                     )
                 if confirmed_no_account:
                     self._store.bulk_update_status(
@@ -872,6 +989,8 @@ class WorkerThread(threading.Thread):
 
         # Clean flush on cooperative Pause or Stop
         if self.state in ("PAUSED_USER", "PAUSED_ERROR") or self._pause_requested or self._stop_requested:
+            self._store.requeue_unconfirmed_misses(self._job.id)
+            self._detector.flush_confirmed_misses()
             if self._stop_requested and self.state != "PAUSED_ERROR":
                 # Commit any selected items cleanly before marking READY
                 if self._selected_phones:
@@ -931,6 +1050,7 @@ class WorkerThread(threading.Thread):
                 if isinstance(cmd, (CmdRetryThrottle, CmdResume)):
                     elapsed_min = (time.monotonic() - started_at) / 60.0
                     self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
+                    self._probing_after_cooldown = True
                     self._emit(EvtBanner(level="none"))
                     self._set_state("RUNNING")
                     return True
@@ -944,7 +1064,7 @@ class WorkerThread(threading.Thread):
         )
         wait_seconds = max(1, int(cooldown_min * 60))
         logger.info(
-            "Starting throttle cooldown for %d minutes (consecutive=%d).",
+            "Bắt đầu tạm nghỉ %d phút để chờ hồi phục (đợt liên tiếp thứ %d).",
             cooldown_min,
             self._consecutive_cooldowns,
         )
@@ -989,7 +1109,8 @@ class WorkerThread(threading.Thread):
 
         elapsed_min = (time.monotonic() - started_at) / 60.0
         self._store.update_throttle_recovery(throttle_id, round(elapsed_min, 2))
-        logger.info("Throttle cooldown finished after %.2f min; resuming.", elapsed_min)
+        logger.info("Đã hết thời gian nghỉ (%.2f phút); tiếp tục quét tiếp.", elapsed_min)
+        self._probing_after_cooldown = True
         self._emit(EvtBanner(level="none"))
         self._set_state("RUNNING")
         return True

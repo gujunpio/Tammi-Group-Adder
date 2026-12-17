@@ -17,7 +17,7 @@ def test_miss_streak_triggers_suspect_and_resolve_suspicion():
     # 5th consecutive miss triggers suspicion
     d5 = det.record_lookup("0900000005", hit=False)
     assert d5.suspect is True
-    assert "miss_streak" in d5.reason
+    assert "trượt liên tiếp" in d5.reason
     assert det.lookups_since_last_throttle == 6
 
     res = det.resolve_suspicion(throttled=True)
@@ -46,7 +46,7 @@ def test_window_hit_rate_triggers_and_resets_eval_window():
 
     d_last = det.record_lookup("0911111119", hit=False)
     assert d_last.suspect is True
-    assert "hit_rate" in d_last.reason
+    assert "tỉ lệ tìm thấy" in d_last.reason
 
     res = det.resolve_suspicion(throttled=False)
     assert res.throttled is False

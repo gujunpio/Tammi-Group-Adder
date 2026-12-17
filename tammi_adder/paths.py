@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import sys
 from pathlib import Path
 
 from tammi_adder import APP_NAME
@@ -50,6 +51,21 @@ def get_settings_path(base_dir: Path | str | None = None) -> Path:
     return get_app_data_dir(base_dir) / "settings.json"
 
 
+def get_recent_sessions_path(base_dir: Path | str | None = None) -> Path:
+    """Return the path to recent_sessions.json."""
+    return get_app_data_dir(base_dir) / "recent_sessions.json"
+
+
 def get_lock_path(base_dir: Path | str | None = None) -> Path:
     """Return the path to the single-instance lock file."""
     return get_app_data_dir(base_dir) / "tammi_adder.lock"
+
+
+def get_asset_path(filename: str) -> Path:
+    """Resolve bundled UI asset path for both source runs and PyInstaller builds."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "tammi_adder" / "assets" / filename
+        if bundled.exists():
+            return bundled
+    return Path(__file__).resolve().parent / "assets" / filename

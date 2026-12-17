@@ -140,6 +140,14 @@ def digits_only(text: str) -> str:
     return _NON_DIGIT_RE.sub("", text)
 
 
+_REASON_VI = {
+    "empty": "ô trống",
+    "no_digits": "không có chữ số",
+    "bad_plus_format": "sai định dạng +84",
+    "invalid_length_or_prefix": "sai độ dài hoặc đầu số",
+}
+
+
 def prepare_phone_entries(
     rows: Iterable[SourceRowInput],
     start_row: int = 1,
@@ -173,7 +181,7 @@ def prepare_phone_entries(
                     normalized_phone="",
                     assigned_date=row.assigned_date,
                     status=STATUS_INVALID,
-                    note="Empty phone cell",
+                    note="Ô SĐT trống",
                 )
             )
             continue
@@ -182,6 +190,7 @@ def prepare_phone_entries(
             norm = normalize_phone(token)
             if not norm.is_valid:
                 summary.invalid += 1
+                reason_vi = _REASON_VI.get(norm.reason, norm.reason)
                 summary.entries.append(
                     ProcessedPhoneEntry(
                         source_sheet=row.source_sheet,
@@ -191,7 +200,7 @@ def prepare_phone_entries(
                         normalized_phone=norm.normalized,
                         assigned_date=row.assigned_date,
                         status=STATUS_INVALID,
-                        note=f"Invalid phone ({norm.reason})",
+                        note=f"SĐT không hợp lệ ({reason_vi})",
                     )
                 )
                 continue
@@ -208,7 +217,7 @@ def prepare_phone_entries(
                         normalized_phone=norm.normalized,
                         assigned_date=row.assigned_date,
                         status=STATUS_DUPLICATE,
-                        note=f"Duplicate of row {first_row}",
+                        note=f"Trùng với dòng {first_row}",
                     )
                 )
                 continue

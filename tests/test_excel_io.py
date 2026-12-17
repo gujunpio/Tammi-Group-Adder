@@ -82,7 +82,7 @@ def test_write_results_workbook_preserves_leading_zero_and_fallback(tmp_path):
     phone_cell = ws.cell(row=2, column=4)
     assert phone_cell.value == "0336689440"
     assert phone_cell.number_format == "@"
-    assert "ADDED" in ws.cell(row=2, column=6).value
+    assert ws.cell(row=2, column=6).value == "Đã thêm"
 
     expected_local = datetime.fromisoformat("2026-12-03T07:00:00+00:00").astimezone()
     date_cell = ws.cell(row=2, column=8)

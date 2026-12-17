@@ -99,7 +99,7 @@ class RateLimitDetector:
         if self.miss_streak >= self.miss_streak_trigger:
             return DetectorDecision(
                 suspect=True,
-                reason=f"miss_streak={self.miss_streak}>={self.miss_streak_trigger}",
+                reason=f"trượt liên tiếp {self.miss_streak}>={self.miss_streak_trigger} số",
             )
 
         if len(self._eval_window) == self.window_size:
@@ -108,7 +108,7 @@ class RateLimitDetector:
             if rate < self.min_hit_rate:
                 return DetectorDecision(
                     suspect=True,
-                    reason=f"hit_rate={rate:.2%}<{self.min_hit_rate:.2%}",
+                    reason=f"tỉ lệ tìm thấy {rate:.2%}<{self.min_hit_rate:.2%}",
                 )
 
         return DetectorDecision(suspect=False)

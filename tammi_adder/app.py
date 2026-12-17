@@ -39,7 +39,32 @@ def _acquire_single_instance_lock() -> IO[str] | None:
         return None
 
 
+def _configure_windows_shell() -> None:
+    """Enable crisp HiDPI rendering and custom taskbar icon grouping on Windows."""
+    if sys.platform != "win32":
+        return
+    try:
+        import ctypes
+
+        try:
+            ctypes.windll.shcore.SetProcessDpiAwareness(1)
+        except Exception:  # noqa: BLE001
+            try:
+                ctypes.windll.user32.SetProcessDPIAware()
+            except Exception:  # noqa: BLE001
+                pass
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(
+                "ViettelTammi.GroupAdder.Desktop"
+            )
+        except Exception:  # noqa: BLE001
+            pass
+    except Exception:  # noqa: BLE001
+        pass
+
+
 def main() -> int:
+    _configure_windows_shell()
     lock_fp = _acquire_single_instance_lock()
     if lock_fp is None:
         root = tk.Tk()
@@ -54,7 +79,7 @@ def main() -> int:
 
         logger, ring_handler = setup_logging(event_queue=evt_queue)
         config = load_config()
-        logger.info("Starting %s", strings_vi.WINDOW_TITLE)
+        logger.info("Khởi chạy %s", strings_vi.WINDOW_TITLE)
 
         worker = WorkerThread(cmd_queue=cmd_queue, evt_queue=evt_queue, config=config)
         worker.start()

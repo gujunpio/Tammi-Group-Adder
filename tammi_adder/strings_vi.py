@@ -8,20 +8,20 @@ from __future__ import annotations
 
 WINDOW_TITLE = "Tammi Group Adder"
 
-# Status labels (Vietnamese label + code for Excel/UI)
+# Status labels (100% Vietnamese for Excel results & UI)
 STATUS_LABELS: dict[str, str] = {
-    "PENDING": "Chờ quét (PENDING)",
-    "SELECTED": "Đang chọn (SELECTED)",
-    "ADDED": "Đã thêm (ADDED)",
-    "NO_ACCOUNT": "Không có TK (NO_ACCOUNT)",
-    "NO_ACCOUNT_UNCONFIRMED": "Không thấy - chờ xác nhận (NO_ACCOUNT_UNCONFIRMED)",
-    "ALREADY_MEMBER": "Đã trong nhóm (ALREADY_MEMBER)",
-    "RECHECK": "Cần quét lại (RECHECK)",
-    "INVALID": "Số không hợp lệ (INVALID)",
-    "DUPLICATE": "Trùng số (DUPLICATE)",
-    "UNKNOWN": "Không xác định (UNKNOWN)",
-    "ERROR": "Lỗi (ERROR)",
-    "UNVERIFIED": "Chưa xác minh (UNVERIFIED)",
+    "PENDING": "Chờ quét",
+    "SELECTED": "Đang chọn",
+    "ADDED": "Đã thêm",
+    "NO_ACCOUNT": "Không có tài khoản",
+    "NO_ACCOUNT_UNCONFIRMED": "Chưa có thông tin - chờ xác nhận",
+    "ALREADY_MEMBER": "Đã trong nhóm",
+    "RECHECK": "Chờ quét lại",
+    "INVALID": "Số không hợp lệ",
+    "DUPLICATE": "Trùng số",
+    "UNKNOWN": "Không xác định",
+    "ERROR": "Lỗi",
+    "UNVERIFIED": "Chưa xác minh",
 }
 
 # Worker states

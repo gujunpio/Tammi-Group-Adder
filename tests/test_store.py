@@ -42,22 +42,27 @@ def test_store_resume_and_selected_reset(tmp_path):
         reverted = store2.reset_selected_to_pending(job2.id)
         assert reverted == 1
 
-        # RECHECK must come before PENDING
+        # Main queue order: UNVERIFIED / PENDING before RECHECK (RECHECK runs last)
         first_next = store2.next_phone(job2.id)
         assert first_next is not None
-        assert first_next.phone == "0900000003"
-        assert first_next.status == "RECHECK"
+        assert first_next.phone == "0900000002"
+        assert first_next.status == "PENDING"
+        assert store2.has_non_recheck_work(job2.id) is True
 
-        store2.update_phone_status(job2.id, "0900000003", "NO_ACCOUNT")
+        store2.update_phone_status(job2.id, "0900000002", "NO_ACCOUNT")
+        assert store2.has_non_recheck_work(job2.id) is False
         second_next = store2.next_phone(job2.id)
         assert second_next is not None
-        assert second_next.phone == "0900000002"
-        assert second_next.status == "PENDING"
+        assert second_next.phone == "0900000003"
+        assert second_next.status == "RECHECK"
+
+        store2.update_phone_status(job2.id, "0900000003", "NO_ACCOUNT_UNCONFIRMED")
+        assert store2.requeue_unconfirmed_misses(job2.id) == 1
 
         counts = store2.get_status_counts(job2.id)
         assert counts["ADDED"] == 1
         assert counts["NO_ACCOUNT"] == 1
-        assert counts["PENDING"] == 1
+        assert counts["RECHECK"] == 1
         assert counts["INVALID"] == 1
     finally:
         store2.close()
