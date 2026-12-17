@@ -2,12 +2,13 @@
 
 from __future__ import annotations
 
+import os
 import queue
 import sys
 import tkinter as tk
 from pathlib import Path
 from tkinter import messagebox
-from typing import IO
+from typing import IO, Any
 
 if __package__ in (None, ""):
     _repo_root = str(Path(__file__).resolve().parent.parent)
@@ -63,6 +64,44 @@ def _configure_windows_shell() -> None:
         pass
 
 
+def _resolve_ui_mode(argv: list[str]) -> str:
+    """Return 'tk' if backup Tkinter UI is explicitly requested, else 'webui'."""
+    for idx, arg in enumerate(argv):
+        if arg == "--ui" and idx + 1 < len(argv):
+            val = argv[idx + 1].strip().lower()
+            if val in ("tk", "tkinter"):
+                return "tk"
+            if val in ("web", "webui"):
+                return "webui"
+        elif arg.startswith("--ui="):
+            val = arg.split("=", 1)[1].strip().lower()
+            if val in ("tk", "tkinter"):
+                return "tk"
+            if val in ("web", "webui"):
+                return "webui"
+    env_ui = os.environ.get("TAMMI_ADDER_UI", "").strip().lower()
+    if env_ui in ("tk", "tkinter"):
+        return "tk"
+    return "webui"
+
+
+def _run_tk_gui(
+    cmd_queue: queue.Queue,
+    evt_queue: queue.Queue,
+    config: Any,
+    initial_logs: list[str],
+) -> None:
+    root = tk.Tk()
+    TammiAdderApp(
+        root=root,
+        cmd_queue=cmd_queue,
+        evt_queue=evt_queue,
+        config=config,
+        initial_logs=initial_logs,
+    )
+    root.mainloop()
+
+
 def main() -> int:
     _configure_windows_shell()
     lock_fp = _acquire_single_instance_lock()
@@ -84,15 +123,26 @@ def main() -> int:
         worker = WorkerThread(cmd_queue=cmd_queue, evt_queue=evt_queue, config=config)
         worker.start()
 
-        root = tk.Tk()
-        TammiAdderApp(
-            root=root,
-            cmd_queue=cmd_queue,
-            evt_queue=evt_queue,
-            config=config,
-            initial_logs=list(ring_handler.buffer),
-        )
-        root.mainloop()
+        ui_mode = _resolve_ui_mode(sys.argv[1:])
+        if ui_mode == "tk":
+            logger.info("Đang mở giao diện dự phòng Tkinter.")
+            _run_tk_gui(cmd_queue, evt_queue, config, list(ring_handler.buffer))
+        else:
+            try:
+                from tammi_adder.webui_app import launch_webui
+
+                launch_webui(
+                    cmd_queue=cmd_queue,
+                    evt_queue=evt_queue,
+                    config=config,
+                    initial_logs=list(ring_handler.buffer),
+                )
+            except Exception as exc:  # noqa: BLE001
+                logger.warning(
+                    "Không thể khởi chạy giao diện WebUI (%s); tự động chuyển về giao diện dự phòng Tkinter.",
+                    exc,
+                )
+                _run_tk_gui(cmd_queue, evt_queue, config, list(ring_handler.buffer))
 
         worker.join(timeout=5.0)
         return 0

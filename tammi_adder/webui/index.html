@@ -1,0 +1,320 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Tammi Group Adder</title>
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <div class="app-shell">
+    <!-- Left Navigation Sidebar -->
+    <aside class="sidebar">
+      <div class="brand-lockup">
+        <img class="brand-logo" src="./assets/tammi_adder.png" alt="Tammi Adder" />
+        <div>
+          <div class="brand-title">Tammi Adder</div>
+          <div class="brand-sub">Quản lý thêm nhóm</div>
+        </div>
+      </div>
+
+      <nav class="nav-list">
+        <button id="nav-main" class="nav-item active" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <rect x="3" y="3" width="7" height="7" rx="1.8"></rect>
+            <rect x="14" y="3" width="7" height="7" rx="1.8"></rect>
+            <rect x="3" y="14" width="7" height="7" rx="1.8"></rect>
+            <rect x="14" y="14" width="7" height="7" rx="1.8"></rect>
+          </svg>
+          <span>Điều khiển &amp; Theo dõi</span>
+        </button>
+        <button id="nav-settings" class="nav-item" type="button">
+          <svg class="nav-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+            <circle cx="12" cy="12" r="3"></circle>
+            <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+          </svg>
+          <span>Cài đặt</span>
+        </button>
+      </nav>
+
+      <div class="sidebar-footer">
+        <div class="phase-box">
+          <div class="phase-label">Pha xử lý hiện tại</div>
+          <div id="phase-pill" class="phase-pill">Danh sách chính</div>
+        </div>
+        <div class="sidebar-tip">Mẹo: Mở cửa sổ Tammi toàn màn hình để thao tác ổn định nhất.</div>
+        <div id="sidebar-version" class="sidebar-version">Tammi Adder - v1.3</div>
+      </div>
+    </aside>
+
+    <!-- Main Workspace -->
+    <main class="workspace">
+      <header class="topbar">
+        <div>
+          <h1 id="topbar-title" class="topbar-title">Điều khiển &amp; Theo dõi thêm thành viên</h1>
+          <div class="topbar-sub">Quy trình tự động: Quét danh sách chính → Quét lại số chưa có thông tin ở cuối đợt</div>
+        </div>
+        <div class="topbar-right">
+          <div id="countdown-pill" class="pill info hidden"></div>
+          <div id="state-pill" class="pill"><span class="dot"></span><span id="state-text">Trạng thái: Chờ sẵn sàng</span></div>
+        </div>
+      </header>
+
+      <div id="alert-banner" class="alert-banner hidden">
+        <span id="banner-text"></span>
+        <button id="banner-action" class="btn btn-pink btn-sm hidden" type="button">Chạy tiếp</button>
+      </div>
+
+      <div class="content-scroll">
+        <!-- TAB 1: MAIN -->
+        <section id="tab-main" class="tab-pane">
+          <!-- Recent Session Card -->
+          <div id="recent-card" class="card hidden">
+            <div class="card-head">
+              <div class="card-title">Phiên làm việc gần nhất</div>
+              <div class="card-sub">Nhắc tiến độ cũ &amp; nạp nhanh để chạy nối tiếp</div>
+            </div>
+            <div class="row">
+              <span class="field-inline">Chọn phiên:</span>
+              <select id="recent-select" class="select select-grow"></select>
+            </div>
+            <div id="recent-detail" class="recent-detail"></div>
+            <div class="row row-between">
+              <div class="row">
+                <button id="btn-resume-recent" class="btn btn-pink btn-sm" type="button">Nạp lại file &amp; thông số</button>
+                <button id="btn-open-recent-results" class="btn btn-sm" type="button">Mở file kết quả cũ</button>
+                <span id="recent-hint" class="hint-text"></span>
+              </div>
+              <button id="btn-hide-recent" class="btn btn-sm" type="button">Ẩn</button>
+            </div>
+          </div>
+
+          <!-- Step 1 -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Bước 1: Mở Tammi &amp; Đăng nhập</div>
+              <div class="card-sub">Mở Tammi Web và đăng nhập tài khoản</div>
+            </div>
+            <div class="row">
+              <button id="btn-open-browser" class="btn" type="button">Mở trình duyệt Tammi</button>
+              <button id="btn-check-login" class="btn" type="button">Kiểm tra đăng nhập</button>
+              <div id="login-pill" class="pill warning"><span class="dot"></span><span>Chưa đăng nhập</span></div>
+            </div>
+          </div>
+
+          <!-- Step 2 -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Bước 2: Chọn file Excel</div>
+              <div class="card-sub">Chọn danh sách SĐT và dòng bắt đầu</div>
+            </div>
+            <div class="row">
+              <button id="btn-browse-excel" class="btn" type="button">Chọn file Excel...</button>
+              <span id="excel-path" class="file-path">Chưa chọn file Excel</span>
+            </div>
+            <div class="row">
+              <label class="field-inline">Chọn sheet:
+                <select id="sel-sheet" class="select" style="min-width:140px"></select>
+              </label>
+              <label class="field-inline">Cột SĐT:
+                <select id="sel-phone-col" class="select" style="min-width:135px"></select>
+              </label>
+              <label class="field-inline">Bắt đầu từ dòng:
+                <input id="inp-start-row" class="input input-sm" type="number" min="1" max="999999" value="2" />
+              </label>
+              <button id="btn-apply-row" class="btn btn-sm" type="button">Áp dụng dòng</button>
+            </div>
+            <div id="excel-summary" class="summary-line"></div>
+          </div>
+
+          <!-- Step 3 -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Bước 3: Xác nhận nhóm</div>
+              <div class="card-sub">Mở đúng nhóm trên trình duyệt Tammi rồi bấm Xác nhận</div>
+            </div>
+            <div class="row">
+              <button id="btn-confirm-group" class="btn" type="button">Xác nhận nhóm</button>
+              <div id="group-pill" class="pill"><span>Chưa chọn nhóm</span></div>
+            </div>
+          </div>
+
+          <!-- Controls -->
+          <div class="card">
+            <div class="ctrl-bar">
+              <div class="ctrl-buttons">
+                <button id="btn-start" class="btn btn-primary" type="button" disabled>
+                  <svg viewBox="0 0 24 24" fill="currentColor"><polygon points="6,4 20,12 6,20"></polygon></svg>
+                  <span>Bắt đầu</span>
+                </button>
+                <button id="btn-pause" class="btn" type="button" disabled>Tạm dừng</button>
+                <button id="btn-resume" class="btn btn-pink" type="button" disabled>Tiếp tục</button>
+                <button id="btn-stop" class="btn btn-danger" type="button" disabled>Dừng</button>
+              </div>
+              <span class="hint-text">Số chưa có thông tin do nghi giới hạn sẽ tự dời xuống cuối đợt để quét lại.</span>
+            </div>
+          </div>
+
+          <!-- Dashboard -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Tiến độ &amp; Thống kê</div>
+            </div>
+            <div class="progress-header">
+              <div id="row-progress" class="row-progress">Vị trí dữ liệu Excel: —</div>
+              <div id="progress-pct" class="hint-text" style="font-weight:600;color:var(--text-secondary)">0%</div>
+            </div>
+            <div class="progress-track">
+              <div id="progress-fill" class="progress-fill"></div>
+            </div>
+            <div class="kpi-grid">
+              <div class="kpi-tile"><div class="kpi-label">Đã xử lý</div><div id="kpi-processed" class="kpi-value">0/0</div></div>
+              <div class="kpi-tile kpi-success"><div class="kpi-label">Đã thêm</div><div id="kpi-added" class="kpi-value">0</div></div>
+              <div class="kpi-tile"><div class="kpi-label">Đã trong nhóm</div><div id="kpi-already" class="kpi-value">0</div></div>
+              <div class="kpi-tile"><div class="kpi-label">Không có TK</div><div id="kpi-noacc" class="kpi-value">0</div></div>
+              <div class="kpi-tile kpi-warning"><div class="kpi-label">Chờ quét lại</div><div id="kpi-recheck" class="kpi-value">0</div></div>
+              <div class="kpi-tile"><div class="kpi-label">Không xác định / Lỗi</div><div id="kpi-other" class="kpi-value">0</div></div>
+            </div>
+            <div id="stats-rate" class="stats-meta">Tỉ lệ tìm thấy gần nhất: — | Lượt từ lần giới hạn trước: 0</div>
+            <div id="stats-blocks" class="blocks-line">Theo lô 50 số: —</div>
+          </div>
+
+          <!-- Logs -->
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Nhật ký hoạt động (100 dòng gần nhất)</div>
+              <div class="card-sub">Tiếng Việt theo thời gian thực</div>
+            </div>
+            <div id="log-box" class="log-box"></div>
+            <div class="row">
+              <button id="btn-open-results" class="btn btn-sm" type="button">Mở file kết quả</button>
+              <button id="btn-open-logs" class="btn btn-sm" type="button">Mở thư mục log</button>
+            </div>
+          </div>
+        </section>
+
+        <!-- TAB 2: SETTINGS -->
+        <section id="tab-settings" class="tab-pane hidden">
+          <div class="card">
+            <div class="card-head">
+              <div class="card-title">Chế độ tốc độ</div>
+              <div class="card-sub">Chọn nhịp quét phù hợp với tài khoản của bạn</div>
+            </div>
+            <div class="row">
+              <span class="field-inline" style="font-weight:600;color:var(--text-primary)">Cấu hình nhanh:</span>
+              <div class="segmented" id="preset-group">
+                <button class="seg-btn" data-preset="safe" type="button">An toàn</button>
+                <button class="seg-btn active" data-preset="balanced" type="button">Cân bằng</button>
+                <button class="seg-btn" data-preset="fast" type="button">Nhanh</button>
+              </div>
+            </div>
+          </div>
+
+          <div class="row">
+            <button id="btn-toggle-adv" class="btn" type="button">
+              <span id="toggle-adv-label">Mở cài đặt nâng cao</span>
+              <svg id="toggle-adv-icon" class="chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="6 9 12 15 18 9"></polyline></svg>
+            </button>
+          </div>
+
+          <div id="adv-card" class="card hidden">
+            <div class="card-head">
+              <div class="card-title">Thông số chi tiết</div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Độ trễ giữa các lượt tìm (giây)</div><div class="setting-desc">Nghỉ ngẫu nhiên giữa mỗi SĐT để tránh thao tác quá nhanh (tối thiểu / tối đa).</div></div>
+              <div class="setting-ctrl"><input id="cfg-lookup-min" class="input input-sm" type="number" step="0.1" /><input id="cfg-lookup-max" class="input input-sm" type="number" step="0.1" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Độ trễ gõ từng phím (ms)</div><div class="setting-desc">Tốc độ gõ từng chữ số như người thật vào ô tìm kiếm (tối thiểu / tối đa).</div></div>
+              <div class="setting-ctrl"><input id="cfg-type-min" class="input input-sm" type="number" /><input id="cfg-type-max" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Thời gian chờ xác nhận không thấy (ms)</div><div class="setting-desc">Chờ ổn định sau khi hiện trống/ẩn để tránh đọc nhầm khi mạng chậm.</div></div>
+              <div class="setting-ctrl"><input id="cfg-empty-ms" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Thời gian chờ tối đa mỗi lượt tìm (giây)</div><div class="setting-desc">Thời gian tối đa chờ phản hồi cho 1 SĐT (quá giờ sẽ thử lại 1 lần).</div></div>
+              <div class="setting-ctrl"><input id="cfg-timeout-sec" class="input input-sm" type="number" step="0.5" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Số người chọn trước khi bấm Thêm</div><div class="setting-desc">Số người tick tối đa trong 1 đợt rồi tự bấm nút Thêm và mở lại hộp thoại.</div></div>
+              <div class="setting-ctrl"><input id="cfg-batch-size" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Nghỉ giữa các lần Thêm (giây)</div><div class="setting-desc">Thời gian nghỉ ngẫu nhiên sau khi bấm Thêm xong 1 đợt (tối thiểu / tối đa).</div></div>
+              <div class="setting-ctrl"><input id="cfg-rest-min" class="input input-sm" type="number" step="1" /><input id="cfg-rest-max" class="input input-sm" type="number" step="1" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Cửa sổ đánh giá tỉ lệ tìm thấy (số lượt)</div><div class="setting-desc">Số lượt quét gần nhất dùng để tính tỉ lệ ra số (mặc định 30).</div></div>
+              <div class="setting-ctrl"><input id="cfg-window-size" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Ngưỡng tỉ lệ tìm thấy tối thiểu (0..1)</div><div class="setting-desc">Dưới mức này (0.10 = 10%) khi đủ cửa sổ sẽ tạm nghỉ chờ phục hồi.</div></div>
+              <div class="setting-ctrl"><input id="cfg-min-hit-rate" class="input input-sm" type="number" step="0.01" min="0" max="1" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Số lượt không thấy liên tiếp tạm nghỉ</div><div class="setting-desc">Trượt liên tiếp từng này số sẽ tạm nghỉ và dời số chưa có thông tin xuống cuối đợt quét lại.</div></div>
+              <div class="setting-ctrl"><input id="cfg-miss-streak" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Thời gian nghỉ lần đầu (phút)</div><div class="setting-desc">Tự giãn 1x → 2x → 4x (tối đa 60 phút) nếu vừa mở lại vẫn trượt.</div></div>
+              <div class="setting-ctrl"><input id="cfg-cooldown-min" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Giới hạn lượt quét trong ngày</div><div class="setting-desc">Bật "Không giới hạn" để chạy liên tục không tự dừng theo mốc ngày.</div></div>
+              <div class="setting-ctrl">
+                <input id="cfg-daily-cap" class="input input-sm" type="number" min="0" />
+                <span class="hint-text" style="color:var(--text-secondary)">Không giới hạn</span>
+                <label class="toggle"><input id="cfg-unlimited-cap" type="checkbox" /><span class="toggle-slider"></span></label>
+              </div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Hạn mức chủ động (số lượt / phút)</div><div class="setting-desc">Tạm nghỉ chờ khi chạm X lượt trong Y phút (khi công tắc bên dưới đang bật).</div></div>
+              <div class="setting-ctrl"><input id="cfg-pq-max" class="input input-sm" type="number" /><input id="cfg-pq-min" class="input input-sm" type="number" /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Tự động chạy tiếp sau khi hết thời gian nghỉ</div><div class="setting-desc">Khi đồng hồ tạm nghỉ đếm về 0, tool sẽ tự động quét tiếp.</div></div>
+              <div class="setting-ctrl"><label class="toggle"><input id="cfg-auto-resume" type="checkbox" /><span class="toggle-slider"></span></label></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Bật hạn mức chủ động</div><div class="setting-desc">Chủ động nghỉ ngắn trước khi chạm giới hạn tìm kiếm của Tammi.</div></div>
+              <div class="setting-ctrl"><label class="toggle"><input id="cfg-pq-enabled" type="checkbox" /><span class="toggle-slider"></span></label></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">URL kiểm tra cập nhật</div><div class="setting-desc">Link tải bản mới khi bấm Kiểm tra cập nhật.</div></div>
+              <div class="setting-ctrl"><input id="cfg-update-url" class="input input-url" type="text" placeholder="https://..." /></div>
+            </div>
+            <div class="setting-row">
+              <div class="setting-info"><div class="setting-label">Khôi phục thông số mặc định</div><div class="setting-desc">Đưa toàn bộ thông số nâng cao về mặc định ban đầu (Cân bằng).</div></div>
+              <div class="setting-ctrl"><button id="btn-reset-defaults" class="btn btn-danger btn-sm" type="button">Khôi phục mặc định</button></div>
+            </div>
+          </div>
+
+          <div class="row" style="margin-top:4px">
+            <button id="btn-save-settings" class="btn btn-primary" type="button">Lưu cài đặt</button>
+            <button id="btn-check-update" class="btn" type="button">Kiểm tra cập nhật</button>
+          </div>
+        </section>
+      </div>
+    </main>
+  </div>
+
+  <!-- Toast -->
+  <div id="toast" class="toast"></div>
+
+  <!-- Confirm Modal -->
+  <div id="confirm-modal" class="modal-backdrop hidden">
+    <div class="modal-box">
+      <div id="confirm-title" class="modal-title">Xác nhận</div>
+      <div id="confirm-body" class="modal-body"></div>
+      <div class="modal-actions">
+        <button id="confirm-cancel" class="btn" type="button">Quay lại</button>
+        <button id="confirm-ok" class="btn btn-dark" type="button">Xác nhận</button>
+      </div>
+    </div>
+  </div>
+
+  <script src="./app.js"></script>
+</body>
+</html>

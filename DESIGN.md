@@ -84,11 +84,11 @@ Tài liệu đặc tả hệ thống thiết kế (Design System) được xây 
 Tammi Web sử dụng phông chữ không chân (geometric / neo-grotesque sans-serif) nét sạch, hỗ trợ dấu tiếng Việt rõ ràng và đồng đều độ đậm.
 
 - **Web stack:** `"Be Vietnam Pro", "Inter", "Sans Flex", system-ui, -apple-system, sans-serif`
-- **Windows Desktop (Tkinter) chuẩn hiển thị sắc nét (HiDPI + ClearType):**
-  1. Bật `SetProcessDpiAwareness(1)` ngay khi khởi động để chữ và bo góc không bị Windows kéo mờ ở mức phóng 125%–150%.
-  2. Ưu tiên **`Segoe UI`** / **`Segoe UI Variable Text`** (hỗ trợ ClearType chuẩn Windows, dấu tiếng Việt sắc nét đồng đều, không méo nét như variable font trên GDI).
-  3. Toàn bộ biểu tượng thanh bên và nút bấm (`dashboard`, `settings`, `play`, logo `T+`) được vẽ vector khử răng cưa 4x bằng Pillow thay vì ký tự Unicode.
-- **Nhật ký (Monospace):** `"Cascadia Mono"` → `"Consolas"` (`9pt`)
+- **Giao diện chính (Desktop WebView2 / `pywebview`):**
+  - Nhúng sẵn bộ font tĩnh **`Be Vietnam Pro`** (`400 Regular`, `500 Medium`, `600 SemiBold`, `700 Bold`) tại `tammi_adder/webui/assets/fonts/` — hiển thị mượt bằng engine **DirectWrite** (Edge WebView2) hoàn toàn offline, giống 100% độ mềm mại trên Tammi Web.
+- **Giao diện dự phòng (Tkinter / `--ui tk` hoặc tự động fallback khi thiếu WebView2):**
+  - Bật `SetProcessDpiAwareness(1)`, dùng **`Segoe UI`** ClearType và các thành phần bo góc 4x khử răng cưa trong `widgets_tammi.py`.
+- **Nhật ký (Monospace):** `"Cascadia Mono"` → `"Consolas"` (`12px` / `9pt`)
 
 | Cấp chữ | Cỡ chữ (Tkinter) | Độ đậm | Màu | Ứng dụng |
 | :--- | :--- | :--- | :--- | :--- |
@@ -153,4 +153,5 @@ Tammi Web sử dụng phông chữ không chân (geometric / neo-grotesque sans-
 ## 6. Đồng bộ mã nguồn & Biểu tượng ứng dụng
 
 - Biểu tượng ứng dụng (Windows `.exe`, thanh tiêu đề cửa sổ, thanh tác vụ taskbar và logo thanh bên): nền đỏ Tammi `#EE0033` bo tròn góc kèm biểu trưng **`T+`** màu trắng tại [tammi_adder/assets/tammi_adder.ico](tammi_adder/assets/tammi_adder.ico) và [tammi_adder/assets/tammi_adder.png](tammi_adder/assets/tammi_adder.png).
-- Toàn bộ màu sắc định nghĩa tại [tammi_adder/theme_tammi.py](tammi_adder/theme_tammi.py), thành phần bo góc khử răng cưa và icon vector (`RoundedCard`, `RoundedButton`, `RoundedNavButton`, `RoundedPill`) nằm tại [tammi_adder/widgets_tammi.py](tammi_adder/widgets_tammi.py), áp dụng trực tiếp trong [tammi_adder/gui.py](tammi_adder/gui.py). Mọi chỉnh sửa giao diện về sau cần cập nhật đồng bộ với `DESIGN.md`.
+- **Giao diện Web UI chính (`pywebview`):** [tammi_adder/webui/index.html](tammi_adder/webui/index.html), [styles.css](tammi_adder/webui/styles.css), [app.js](tammi_adder/webui/app.js) và cầu nối Python [tammi_adder/webui_app.py](tammi_adder/webui_app.py).
+- **Giao diện Tkinter dự phòng:** [tammi_adder/theme_tammi.py](tammi_adder/theme_tammi.py), [tammi_adder/widgets_tammi.py](tammi_adder/widgets_tammi.py) và [tammi_adder/gui.py](tammi_adder/gui.py) (mở qua `run_app_tk.bat`, `Mo_GiaoDien_DuPhong.bat`, `--ui tk`, hoặc tự kích hoạt khi máy thiếu Edge WebView2).

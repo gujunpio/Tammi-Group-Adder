@@ -69,3 +69,13 @@ def get_asset_path(filename: str) -> Path:
         if bundled.exists():
             return bundled
     return Path(__file__).resolve().parent / "assets" / filename
+
+
+def get_webui_dir() -> Path:
+    """Resolve bundled WebUI static directory for both source runs and PyInstaller builds."""
+    meipass = getattr(sys, "_MEIPASS", None)
+    if meipass:
+        bundled = Path(meipass) / "tammi_adder" / "webui"
+        if bundled.exists():
+            return bundled
+    return Path(__file__).resolve().parent / "webui"
