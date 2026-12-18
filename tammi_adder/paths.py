@@ -56,6 +56,13 @@ def get_recent_sessions_path(base_dir: Path | str | None = None) -> Path:
     return get_app_data_dir(base_dir) / "recent_sessions.json"
 
 
+def get_updates_dir(base_dir: Path | str | None = None) -> Path:
+    """Return the directory for staged downloaded update packages."""
+    path = get_app_data_dir(base_dir) / "updates"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
 def get_lock_path(base_dir: Path | str | None = None) -> Path:
     """Return the path to the single-instance lock file."""
     return get_app_data_dir(base_dir) / "tammi_adder.lock"

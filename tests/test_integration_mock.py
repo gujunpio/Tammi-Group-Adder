@@ -737,4 +737,35 @@ def test_worker_runs_pending_before_recheck_and_fast_probes(tmp_path):
         worker.join(timeout=5.0)
 
 
+def test_page_driver_matches_plus84_international_phone_format(tmp_path):
+    """Verify Tammi cards formatted as '+84 xxx xxx xxx' match canonical '0xxxxxxxxx' numbers."""
+    url = _mock_url(phoneFormat="plus84", delayMin=20, delayMax=40)
+    with sync_playwright() as p:
+        ctx = p.chromium.launch_persistent_context(
+            user_data_dir=str(tmp_path / "prof_plus84"),
+            channel="chrome",
+            headless=True,
+        )
+        try:
+            page = ctx.pages[0] if ctx.pages else ctx.new_page()
+            page.goto(url, wait_until="domcontentloaded")
+            driver = TammiPageDriver(page, tmp_path / "logs")
+            driver.open_modal()
+
+            r1 = driver.lookup("0375176768", typing_delay_ms=(2, 5), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r1.status == "TICKABLE"
+            assert r1.display_name == "ĐỖ THANH NGÂN"
+            assert driver.tick_current("0375176768") == 1
+
+            r2 = driver.lookup("0972367118", typing_delay_ms=(2, 5), empty_confirm_ms=200, timeout_sec=5.0)
+            assert r2.status == "ALREADY_MEMBER"
+
+            verified, before, after = driver.commit_batch(1)
+            assert verified is True
+            assert before == 599
+            assert after == 600
+        finally:
+            ctx.close()
+
+
 

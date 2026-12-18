@@ -115,3 +115,44 @@ def test_webui_bridge_excel_recent_session_and_events(tmp_path):
 
     out_banner = bridge.process_worker_event(EvtBanner(level="amber", message="Cảnh báo thử", manual_retry=True))
     assert out_banner[0]["manual_retry"] is True
+
+
+def test_webview2_version_and_registry_checks(monkeypatch):
+    import pytest
+
+    from tammi_adder import webview_check
+    from tammi_adder.webui_app import WebUiUnavailableError, launch_webui
+
+    assert webview_check.is_version_at_least("124.0.2478.80") is True
+    assert webview_check.is_version_at_least("86.0.622.0") is True
+    assert webview_check.is_version_at_least("85.0.0.0") is False
+    assert webview_check.is_version_at_least("0") is False
+
+    # Missing .NET Framework >= 4.6.2
+    monkeypatch.setattr(webview_check, "_read_registry_value", lambda r, s, v: 378389 if v == "Release" else "124.0.0.0")
+    ok, reason = webview_check.is_webview2_available()
+    assert ok is False
+    assert ".NET" in reason
+
+    # .NET OK, missing WebView2 -> launch_webui must raise WebUiUnavailableError without shutting down worker
+    monkeypatch.setattr(webview_check, "_read_registry_value", lambda r, s, v: 528040 if v == "Release" else None)
+    ok2, reason2 = webview_check.is_webview2_available()
+    assert ok2 is False
+    assert "WebView2" in reason2
+
+    cmd_q: queue.Queue = queue.Queue()
+    evt_q: queue.Queue = queue.Queue()
+    with pytest.raises(WebUiUnavailableError):
+        launch_webui(cmd_q, evt_q, AppConfig())
+    assert cmd_q.empty() is True
+
+    # .NET OK + WebView2 OK
+    monkeypatch.setattr(webview_check, "_read_registry_value", lambda r, s, v: 528040 if v == "Release" else "126.0.2592.61")
+    ok3, ver = webview_check.is_webview2_available()
+    assert ok3 is True
+    assert ver == "126.0.2592.61"
+
+    # AppConfig skip_webview2_prompt round-trip
+    cfg = AppConfig(skip_webview2_prompt=True)
+    restored = AppConfig.from_dict(cfg.to_dict())
+    assert restored.skip_webview2_prompt is True

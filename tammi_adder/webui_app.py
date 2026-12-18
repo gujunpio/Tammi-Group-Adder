@@ -55,8 +55,21 @@ from tammi_adder.paths import (
 )
 from tammi_adder.phones import PhoneBatchSummary, prepare_phone_entries
 from tammi_adder.sessions import RecentSession, format_session_option, load_recent_sessions
+from tammi_adder.updater import (
+    UpdateInfo,
+    check_for_update,
+    check_install_dir_writable,
+    download_and_stage_update,
+    get_install_dir,
+    launch_windows_updater,
+)
+from tammi_adder.webview_check import is_webview2_available
 
 logger = logging.getLogger(__name__)
+
+
+class WebUiUnavailableError(RuntimeError):
+    """Raised when Edge WebView2 is missing, downgraded to MSHTML, or unresponsive."""
 
 
 class WebUiBridge:
@@ -93,6 +106,10 @@ class WebUiBridge:
         self._recent_sessions: list[RecentSession] = load_recent_sessions(
             path=self._recent_sessions_path
         )
+        self._ui_events: queue.Queue[dict[str, Any]] = queue.Queue()
+        self._latest_update: UpdateInfo | None = None
+        self._update_in_progress = False
+        self._update_closing = False
 
     def attach_window(self, window: Any) -> None:
         self._window = window
@@ -370,10 +387,166 @@ class WebUiBridge:
 
     def check_update(self, url: str = "") -> dict[str, Any]:
         target = (url or "").strip() or self.config.update_url
+        try:
+            info = check_for_update(target, current_version=APP_VERSION)
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "error": str(exc)}
+        self._latest_update = info
+        return {"ok": True, "update": info.to_dict()}
+
+    def open_release_page(self) -> dict[str, Any]:
+        info = self._latest_update
+        target = ""
+        if info is not None:
+            target = info.html_url or info.download_url
         if not target:
-            return {"ok": False, "error": "Chưa cấu hình URL cập nhật."}
+            target = "https://github.com/gujunpio/Tammi-Group-Adder/releases"
         webbrowser.open(target)
         return {"ok": True}
+
+    def start_auto_update(self) -> dict[str, Any]:
+        if self.worker_state == "RUNNING":
+            return {
+                "ok": False,
+                "error": "Vui lòng bấm Dừng quá trình quét trước khi cập nhật phần mềm.",
+            }
+        if self._update_in_progress:
+            return {"ok": False, "error": "Đang tải bản cập nhật, vui lòng chờ..."}
+
+        info = self._latest_update
+        if info is None or not info.has_update:
+            try:
+                info = check_for_update(self.config.update_url, current_version=APP_VERSION)
+                self._latest_update = info
+            except Exception as exc:  # noqa: BLE001
+                return {"ok": False, "error": str(exc)}
+        if not info.has_update:
+            return {"ok": False, "error": info.message}
+
+        if not info.can_auto_install:
+            target = info.html_url or info.download_url
+            if target:
+                webbrowser.open(target)
+            return {
+                "ok": True,
+                "opened_browser": True,
+                "message": "Đã mở trang tải phiên bản mới trên trình duyệt.",
+            }
+
+        install_dir = get_install_dir()
+        writable, err_msg = check_install_dir_writable(install_dir)
+        if not writable:
+            return {"ok": False, "error": err_msg}
+
+        self._update_in_progress = True
+        self._ui_events.put(
+            {
+                "type": "update_progress",
+                "phase": "downloading",
+                "percent": 0,
+                "message": f"Đang tải phiên bản v{info.latest_version}...",
+            }
+        )
+
+        def _bg_download() -> None:
+            last_pct = -1
+
+            def _on_progress(downloaded: int, total: int, phase: str) -> None:
+                nonlocal last_pct
+                if phase == "extracting":
+                    self._ui_events.put(
+                        {
+                            "type": "update_progress",
+                            "phase": "extracting",
+                            "percent": 100,
+                            "message": "Đang kiểm tra và giải nén gói cập nhật...",
+                        }
+                    )
+                    return
+                pct = int(min(99, (downloaded * 100) / total)) if total > 0 else 0
+                if pct != last_pct:
+                    last_pct = pct
+                    mb_done = downloaded / (1024 * 1024)
+                    mb_total = total / (1024 * 1024) if total > 0 else 0.0
+                    detail = (
+                        f"Đang tải bản v{info.latest_version}: {pct}% ({mb_done:.1f}/{mb_total:.1f} MB)"
+                        if mb_total > 0
+                        else f"Đang tải bản v{info.latest_version}: {mb_done:.1f} MB"
+                    )
+                    self._ui_events.put(
+                        {
+                            "type": "update_progress",
+                            "phase": "downloading",
+                            "percent": pct,
+                            "message": detail,
+                        }
+                    )
+
+            try:
+                staging_root, zip_path = download_and_stage_update(
+                    info,
+                    progress_cb=_on_progress,
+                )
+                self._ui_events.put(
+                    {
+                        "type": "update_progress",
+                        "phase": "applying",
+                        "percent": 100,
+                        "message": "Đang khởi động lại ứng dụng để áp dụng bản mới...",
+                    }
+                )
+                logger.info(
+                    "Đã tải xong bản v%s; đang khởi động trình cập nhật và mở lại ứng dụng.",
+                    info.latest_version,
+                )
+                launch_windows_updater(staging_root, install_dir, zip_path=zip_path)
+                self._update_closing = True
+                time.sleep(0.4)
+                self.cmd_queue.put(CmdShutdown())
+                if self._window is not None:
+                    try:
+                        self._window.destroy()
+                    except Exception:  # noqa: BLE001
+                        pass
+            except Exception as exc:  # noqa: BLE001
+                logger.warning("Cập nhật trực tuyến thất bại: %s", exc)
+                self._update_in_progress = False
+                self._ui_events.put(
+                    {
+                        "type": "update_progress",
+                        "phase": "error",
+                        "percent": 0,
+                        "message": str(exc),
+                    }
+                )
+
+        threading.Thread(target=_bg_download, name="TammiUpdater", daemon=True).start()
+        return {"ok": True, "started": True}
+
+    def drain_ui_events(self) -> list[dict[str, Any]]:
+        items: list[dict[str, Any]] = []
+        while True:
+            try:
+                items.append(self._ui_events.get_nowait())
+            except queue.Empty:
+                break
+        return items
+
+    def trigger_startup_update_check(self) -> None:
+        """Silently check GitHub Releases once in background after UI startup."""
+        def _bg_check() -> None:
+            time.sleep(1.5)
+            try:
+                info = check_for_update(self.config.update_url, current_version=APP_VERSION, timeout=8.0)
+            except Exception as exc:  # noqa: BLE001
+                logger.debug("Bỏ qua kiểm tra cập nhật tự động khi khởi động: %s", exc)
+                return
+            self._latest_update = info
+            if info.has_update:
+                logger.info("Phát hiện phiên bản mới v%s trên GitHub.", info.latest_version)
+                self._ui_events.put({"type": "update_available", "update": info.to_dict()})
+
+        threading.Thread(target=_bg_check, name="TammiUpdateCheck", daemon=True).start()
 
     def open_results(self) -> dict[str, Any]:
         if not self.results_path or not self.results_path.exists():
@@ -485,13 +658,23 @@ def launch_webui(
     *,
     initial_logs: list[str] | None = None,
     sessions_path: Path | None = None,
+    ready_timeout_sec: float = 6.0,
 ) -> None:
-    """Start the standalone Edge WebView2 desktop window for Tammi Group Adder."""
+    """Start the standalone Edge WebView2 desktop window for Tammi Group Adder.
+
+    Refuses to silently downgrade to legacy MSHTML (IE11) and raises
+    ``WebUiUnavailableError`` if the JS bridge fails to become ready in time,
+    keeping ``cmd_queue`` open so ``app.py`` can seamlessly fall back to Tkinter.
+    """
+    wv_ok, wv_info = is_webview2_available()
+    if not wv_ok:
+        raise WebUiUnavailableError(wv_info)
+
     import webview
 
     webui_index = get_webui_dir() / "index.html"
     if not webui_index.exists():
-        raise FileNotFoundError(f"Không tìm thấy giao diện WebUI tại {webui_index}")
+        raise WebUiUnavailableError(f"Không tìm thấy giao diện WebUI tại {webui_index}")
 
     # Deduplicate initial_logs already queued in evt_queue at startup
     dedup_init = list(initial_logs or [])
@@ -519,6 +702,7 @@ def launch_webui(
     min_h = min(540, max(460, screen_h - 120))
 
     stop_pump = threading.Event()
+    fallback_reason: list[str] = []
     initial_log_set = set(dedup_init)
 
     window = webview.create_window(
@@ -535,6 +719,9 @@ def launch_webui(
     bridge.attach_window(window)
 
     def _on_closing() -> bool:
+        if fallback_reason or bridge._update_closing:
+            stop_pump.set()
+            return True
         if bridge.worker_state == "RUNNING":
             if not _confirm_exit_while_running():
                 return False
@@ -544,12 +731,37 @@ def launch_webui(
 
     window.events.closing += _on_closing
 
+    def _trigger_fallback(reason: str) -> None:
+        if not fallback_reason:
+            fallback_reason.append(reason)
+        stop_pump.set()
+        try:
+            window.destroy()
+        except Exception:  # noqa: BLE001
+            pass
+
     def _event_pump() -> None:
+        # Reject silent MSHTML (IE11) downgrade even if pywebview did not raise.
+        renderer = getattr(getattr(webview, "guilib", None), "renderer", None)
+        if renderer and renderer != "edgechromium":
+            _trigger_fallback(
+                f"Trình hiển thị WebView bị hạ cấp sang '{renderer}' thay vì EdgeChromium"
+            )
+            return
+
+        deadline = time.monotonic() + max(2.0, ready_timeout_sec)
         while not stop_pump.is_set() and not bridge.is_ready:
+            if time.monotonic() >= deadline:
+                _trigger_fallback(
+                    f"Cầu nối giao diện WebUI không phản hồi sau {ready_timeout_sec:.0f} giây"
+                )
+                return
             time.sleep(0.05)
 
+        bridge.trigger_startup_update_check()
+
         while not stop_pump.is_set():
-            batch: list[dict[str, Any]] = []
+            batch: list[dict[str, Any]] = bridge.drain_ui_events()
             while True:
                 try:
                     evt = evt_queue.get_nowait()
@@ -578,6 +790,14 @@ def launch_webui(
             icon=icon_arg,
             debug=False,
         )
+    except Exception as exc:
+        if not fallback_reason:
+            fallback_reason.append(str(exc))
+        raise WebUiUnavailableError(fallback_reason[0]) from exc
     finally:
         stop_pump.set()
-        cmd_queue.put(CmdShutdown())
+        if not fallback_reason:
+            cmd_queue.put(CmdShutdown())
+
+    if fallback_reason:
+        raise WebUiUnavailableError(fallback_reason[0])

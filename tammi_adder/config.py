@@ -3,11 +3,17 @@
 from __future__ import annotations
 
 import json
+import logging
 from dataclasses import asdict, dataclass, field
 from pathlib import Path
 from typing import Any
 
 from tammi_adder.paths import get_settings_path
+
+logger = logging.getLogger(__name__)
+
+CURRENT_CONFIG_VERSION = 2
+DEFAULT_UPDATE_URL = "https://api.github.com/repos/gujunpio/Tammi-Group-Adder/releases/latest"
 
 
 @dataclass
@@ -42,7 +48,9 @@ class AppConfig:
     proactive_quota: ProactiveQuotaConfig = field(default_factory=ProactiveQuotaConfig)
     daily_cap_lookups: int = 0
     preset: str = "balanced"
-    update_url: str = ""
+    update_url: str = DEFAULT_UPDATE_URL
+    skip_webview2_prompt: bool = False
+    config_version: int = CURRENT_CONFIG_VERSION
 
     def to_dict(self) -> dict[str, Any]:
         """Serialize configuration to a JSON-compatible dictionary."""
@@ -95,7 +103,11 @@ class AppConfig:
             proactive_quota=quota,
             daily_cap_lookups=int(raw.get("daily_cap_lookups", defaults.daily_cap_lookups)),
             preset=str(raw.get("preset", defaults.preset)),
-            update_url=str(raw.get("update_url", defaults.update_url)),
+            update_url=str(raw.get("update_url") or defaults.update_url),
+            skip_webview2_prompt=bool(
+                raw.get("skip_webview2_prompt", defaults.skip_webview2_prompt)
+            ),
+            config_version=int(raw.get("config_version", 1)),
         )
 
 
@@ -134,15 +146,48 @@ def apply_preset(config: AppConfig, preset_name: str) -> AppConfig:
     return config
 
 
+def _migrate_config(cfg: AppConfig) -> list[str]:
+    """Upgrade untouched legacy defaults once when moving from older settings.json schemas."""
+    changes: list[str] = []
+    if cfg.config_version < 2:
+        if cfg.miss_streak_trigger == 20:
+            cfg.miss_streak_trigger = 40
+            changes.append("trượt liên tiếp tạm nghỉ: 20 → 40")
+        if cfg.cooldown_minutes == 60:
+            cfg.cooldown_minutes = 15
+            changes.append("thời gian nghỉ lần đầu: 60 → 15 phút")
+        if cfg.daily_cap_lookups == 350:
+            cfg.daily_cap_lookups = 0
+            changes.append("giới hạn lượt quét ngày: 350 → Không giới hạn")
+        if not cfg.update_url.strip():
+            cfg.update_url = DEFAULT_UPDATE_URL
+            changes.append("bật kiểm tra cập nhật tự động qua GitHub")
+        cfg.config_version = CURRENT_CONFIG_VERSION
+    return changes
+
+
 def load_config(path: Path | None = None) -> AppConfig:
-    """Load configuration from settings.json, returning defaults if absent or invalid."""
+    """Load configuration from settings.json, applying one-time schema migration if needed."""
     target = path or get_settings_path()
     if not target.exists():
         return AppConfig()
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
+        raw = json.loads(target.read_text(encoding="utf-8-sig"))
         if isinstance(raw, dict):
-            return AppConfig.from_dict(raw)
+            prev_ver = int(raw.get("config_version", 1))
+            cfg = AppConfig.from_dict(raw)
+            if prev_ver < CURRENT_CONFIG_VERSION:
+                changes = _migrate_config(cfg)
+                try:
+                    save_config(cfg, path=target)
+                except OSError:
+                    pass
+                if changes:
+                    logger.info(
+                        "Đã tự động cập nhật cấu hình mặc định từ phiên bản cũ (%s).",
+                        "; ".join(changes),
+                    )
+            return cfg
     except (OSError, json.JSONDecodeError, TypeError, ValueError):
         pass
     return AppConfig()

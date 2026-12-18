@@ -4,6 +4,7 @@ from tammi_adder.phones import (
     STATUS_DUPLICATE,
     STATUS_INVALID,
     SourceRowInput,
+    canonical_vn_digits,
     digits_only,
     normalize_phone,
     prepare_phone_entries,
@@ -84,3 +85,6 @@ def test_prepare_phone_entries_dedupe_start_row_and_invalid():
 
 def test_digits_only():
     assert digits_only("0336 689 440") == "0336689440"
+    assert canonical_vn_digits("+84 354 662 774") == "0354662774"
+    assert canonical_vn_digits("84354662774") == "0354662774"
+    assert canonical_vn_digits("0354 662 774") == "0354662774"

@@ -98,7 +98,7 @@ def load_recent_sessions(path: Path | None = None) -> list[RecentSession]:
     if not target.exists():
         return []
     try:
-        raw = json.loads(target.read_text(encoding="utf-8"))
+        raw = json.loads(target.read_text(encoding="utf-8-sig"))
     except (OSError, ValueError):
         return []
     if not isinstance(raw, list):

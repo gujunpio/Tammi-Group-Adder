@@ -314,6 +314,100 @@ html, body {
   border-bottom-color: var(--warning-border);
 }
 
+/* Online Update Notification Bar & Settings Update Card */
+.nav-dot {
+  width: 8px;
+  height: 8px;
+  border-radius: 50%;
+  background: var(--brand);
+  margin-left: auto;
+  flex-shrink: 0;
+}
+
+.nav-dot.hidden {
+  display: none;
+}
+
+.update-bar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 9px 20px;
+  background: var(--brand-soft);
+  border-bottom: 1px solid var(--brand-soft-border);
+  color: var(--text-primary);
+  font-size: 12.5px;
+  flex-shrink: 0;
+  flex-wrap: wrap;
+}
+
+.update-bar.hidden {
+  display: none;
+}
+
+.update-bar-left {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex: 1;
+  min-width: 240px;
+}
+
+.update-badge {
+  display: inline-flex;
+  align-items: center;
+  padding: 2.5px 9px;
+  border-radius: 999px;
+  background: var(--brand);
+  color: #ffffff;
+  font-size: 11px;
+  font-weight: 700;
+  white-space: nowrap;
+}
+
+.update-bar-text {
+  font-weight: 600;
+  color: var(--text-primary);
+}
+
+.update-bar-actions {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-shrink: 0;
+}
+
+.update-notes {
+  background: var(--bg-subtle);
+  border: 1px solid var(--border-card);
+  border-radius: 10px;
+  padding: 10px 12px;
+  font-size: 12.5px;
+  line-height: 1.55;
+  color: var(--text-secondary);
+  white-space: pre-wrap;
+  max-height: 150px;
+  overflow-y: auto;
+  margin-top: 8px;
+}
+
+.update-notes.hidden,
+.update-progress-wrap.hidden {
+  display: none;
+}
+
+.update-progress-wrap {
+  margin-top: 10px;
+}
+
+.update-progress-label {
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text-secondary);
+  margin-bottom: 5px;
+}
+
 /* Scrollable Page */
 .content-scroll {
   flex: 1;

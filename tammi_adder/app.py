@@ -16,10 +16,11 @@ if __package__ in (None, ""):
         sys.path.insert(0, _repo_root)
 
 from tammi_adder import strings_vi
-from tammi_adder.config import load_config
+from tammi_adder.config import load_config, save_config
 from tammi_adder.gui import TammiAdderApp
 from tammi_adder.logging_setup import setup_logging
 from tammi_adder.paths import get_lock_path
+from tammi_adder.webview_check import is_webview2_available, prompt_and_install_webview2
 from tammi_adder.worker import WorkerThread
 
 
@@ -90,8 +91,11 @@ def _run_tk_gui(
     evt_queue: queue.Queue,
     config: Any,
     initial_logs: list[str],
+    existing_root: tk.Tk | None = None,
 ) -> None:
-    root = tk.Tk()
+    root = existing_root if existing_root is not None else tk.Tk()
+    if existing_root is not None:
+        root.deiconify()
     TammiAdderApp(
         root=root,
         cmd_queue=cmd_queue,
@@ -125,24 +129,54 @@ def main() -> int:
 
         ui_mode = _resolve_ui_mode(sys.argv[1:])
         if ui_mode == "tk":
-            logger.info("Đang mở giao diện dự phòng Tkinter.")
+            logger.info("Đang mở giao diện tiêu chuẩn (Tkinter).")
             _run_tk_gui(cmd_queue, evt_queue, config, list(ring_handler.buffer))
         else:
-            try:
-                from tammi_adder.webui_app import launch_webui
+            wv_ok, wv_info = is_webview2_available()
+            reusable_tk_root: tk.Tk | None = None
+            if not wv_ok:
+                logger.warning("Chưa sẵn sàng Edge WebView2 (%s).", wv_info)
+                if not config.skip_webview2_prompt:
+                    reusable_tk_root = tk.Tk()
+                    reusable_tk_root.withdraw()
+                    installed, dont_ask = prompt_and_install_webview2(
+                        parent_root=reusable_tk_root
+                    )
+                    if dont_ask:
+                        config.skip_webview2_prompt = True
+                        save_config(config)
+                    wv_ok = installed
+                    if wv_ok:
+                        reusable_tk_root.destroy()
+                        reusable_tk_root = None
+            else:
+                logger.info("Đã phát hiện Microsoft Edge WebView2 (%s).", wv_info)
 
-                launch_webui(
-                    cmd_queue=cmd_queue,
-                    evt_queue=evt_queue,
-                    config=config,
-                    initial_logs=list(ring_handler.buffer),
+            if wv_ok:
+                try:
+                    from tammi_adder.webui_app import launch_webui
+
+                    launch_webui(
+                        cmd_queue=cmd_queue,
+                        evt_queue=evt_queue,
+                        config=config,
+                        initial_logs=list(ring_handler.buffer),
+                    )
+                except Exception as exc:  # noqa: BLE001
+                    logger.warning(
+                        "Không thể khởi chạy giao diện WebUI (%s); tự động chuyển về giao diện tiêu chuẩn (Tkinter).",
+                        exc,
+                    )
+                    _run_tk_gui(cmd_queue, evt_queue, config, list(ring_handler.buffer))
+            else:
+                logger.info("Đang mở giao diện tiêu chuẩn (Tkinter).")
+                _run_tk_gui(
+                    cmd_queue,
+                    evt_queue,
+                    config,
+                    list(ring_handler.buffer),
+                    existing_root=reusable_tk_root,
                 )
-            except Exception as exc:  # noqa: BLE001
-                logger.warning(
-                    "Không thể khởi chạy giao diện WebUI (%s); tự động chuyển về giao diện dự phòng Tkinter.",
-                    exc,
-                )
-                _run_tk_gui(cmd_queue, evt_queue, config, list(ring_handler.buffer))
 
         worker.join(timeout=5.0)
         return 0

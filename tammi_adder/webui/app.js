@@ -18,6 +18,9 @@
     advOpen: false,
     bannerActionMode: null,
     logLines: [],
+    latestUpdate: null,
+    updateDismissed: false,
+    updateDownloading: false,
   };
 
   let toastTimer = null;
@@ -25,6 +28,23 @@
 
   function api() {
     return window.pywebview && window.pywebview.api;
+  }
+
+  async function safeCall(method, ...args) {
+    const a = api();
+    if (!a || typeof a[method] !== "function") {
+      showToast(
+        "Giao diện chưa kết nối được với lõi xử lý. Vui lòng thử lại hoặc mở Mo_GiaoDien_DuPhong.bat.",
+        "error"
+      );
+      return null;
+    }
+    try {
+      return await a[method](...args);
+    } catch (err) {
+      showToast(`Lỗi giao tiếp với ứng dụng: ${err && err.message ? err.message : err}`, "error");
+      return null;
+    }
   }
 
   function showToast(msg, kind = "info") {
@@ -440,9 +460,134 @@
           state.recentSessions = evt.sessions || [];
           renderRecentCard();
           break;
+        case "update_available":
+          renderUpdateInfo(evt.update, { showToastOnNoUpdate: false });
+          break;
+        case "update_progress":
+          renderUpdateProgress(evt);
+          break;
       }
     });
   };
+
+  function renderUpdateInfo(info, opts = {}) {
+    if (!info) return;
+    state.latestUpdate = info;
+    const dot = $("nav-settings-dot");
+    const bar = $("update-bar");
+    const statusEl = $("update-status-text");
+    const notesEl = $("update-notes-box");
+    const btnInstall = $("btn-install-update-card");
+    const btnOpenPage = $("btn-open-release-page");
+    const btnBarNow = $("btn-bar-update-now");
+
+    if (info.has_update) {
+      dot.classList.remove("hidden");
+      $("update-bar-badge").textContent = `Mới v${info.latest_version}`;
+      $("update-bar-text").textContent = info.release_name
+        ? `${info.release_name} đã sẵn sàng — bấm Cập nhật ngay để nâng cấp tự động.`
+        : `Đã có phiên bản mới v${info.latest_version} — bấm Cập nhật ngay để nâng cấp tự động.`;
+      btnBarNow.textContent = info.can_auto_install ? "Cập nhật ngay" : "Mở trang tải";
+      if (!state.updateDismissed) {
+        bar.classList.remove("hidden");
+      }
+
+      statusEl.textContent = `Đã có phiên bản mới v${info.latest_version} (đang dùng v${info.current_version}).`;
+      statusEl.style.color = "var(--brand)";
+      btnInstall.textContent = info.can_auto_install ? `Cập nhật ngay (v${info.latest_version})` : "Tải trên trình duyệt";
+      btnInstall.classList.remove("hidden");
+      if (info.html_url || info.download_url) btnOpenPage.classList.remove("hidden");
+      if (info.notes) {
+        notesEl.textContent = info.notes;
+        notesEl.classList.remove("hidden");
+      } else {
+        notesEl.classList.add("hidden");
+      }
+      if (opts.showToastOnFound) {
+        showToast(`Đã có phiên bản mới v${info.latest_version}!`, "success");
+      }
+    } else {
+      dot.classList.add("hidden");
+      bar.classList.add("hidden");
+      statusEl.textContent = info.message || `Bạn đang dùng phiên bản mới nhất (v${info.current_version}).`;
+      statusEl.style.color = "var(--success-fg)";
+      btnInstall.classList.add("hidden");
+      notesEl.classList.add("hidden");
+      if (opts.showToastOnNoUpdate) {
+        showToast(statusEl.textContent, "success");
+      }
+    }
+  }
+
+  function renderUpdateProgress(evt) {
+    const wrap = $("update-progress-wrap");
+    const lbl = $("update-progress-label");
+    const fill = $("update-progress-fill");
+    const btnBarNow = $("btn-bar-update-now");
+    const btnCardNow = $("btn-install-update-card");
+
+    if (evt.phase === "error") {
+      state.updateDownloading = false;
+      btnBarNow.disabled = false;
+      btnCardNow.disabled = false;
+      lbl.textContent = `Lỗi cập nhật: ${evt.message || "Không xác định"}`;
+      lbl.style.color = "var(--error-fg)";
+      wrap.classList.remove("hidden");
+      showToast(evt.message || "Cập nhật thất bại.", "error");
+      return;
+    }
+
+    state.updateDownloading = true;
+    btnBarNow.disabled = true;
+    btnCardNow.disabled = true;
+    wrap.classList.remove("hidden");
+    lbl.style.color = "var(--text-secondary)";
+    lbl.textContent = evt.message || "Đang tải bản cập nhật...";
+    fill.style.width = `${Math.max(0, Math.min(100, evt.percent || 0))}%`;
+    $("update-bar-text").textContent = evt.message || "Đang cập nhật...";
+  }
+
+  async function runCheckUpdate() {
+    const btn1 = $("btn-check-update");
+    const btn2 = $("btn-check-update-card");
+    btn1.disabled = true;
+    btn2.disabled = true;
+    $("update-status-text").textContent = "Đang kiểm tra bản cập nhật mới trên GitHub...";
+    $("update-status-text").style.color = "var(--text-secondary)";
+    const res = await safeCall("check_update", $("cfg-update-url").value.trim());
+    btn1.disabled = false;
+    btn2.disabled = false;
+    if (!res) return;
+    if (!res.ok) {
+      $("update-status-text").textContent = res.error || "Không thể kiểm tra cập nhật.";
+      $("update-status-text").style.color = "var(--error-fg)";
+      showToast(res.error || "Không thể kiểm tra cập nhật.", "warning");
+      return;
+    }
+    state.updateDismissed = false;
+    renderUpdateInfo(res.update, { showToastOnNoUpdate: true, showToastOnFound: true });
+  }
+
+  async function runStartAutoUpdate() {
+    if (state.updateDownloading) return;
+    const info = state.latestUpdate;
+    if (info && info.can_auto_install) {
+      const ok = await askConfirm(
+        `Cập nhật lên v${info.latest_version}?`,
+        "Ứng dụng sẽ tự tải bản mới, đóng tạm vài giây để nâng cấp rồi tự mở lại. Đăng nhập Tammi và tiến độ cũ vẫn được giữ nguyên."
+      );
+      if (!ok) return;
+    }
+    const res = await safeCall("start_auto_update");
+    if (!res) return;
+    if (!res.ok) {
+      showToast(res.error || "Không thể bắt đầu cập nhật.", "warning");
+      return;
+    }
+    if (res.opened_browser) {
+      showToast(res.message || "Đã mở trang tải bản mới trên trình duyệt.", "info");
+    }
+  }
 
   // Wire UI handlers
   $("nav-main").addEventListener("click", () => selectTab("main"));
@@ -477,45 +622,45 @@
     if (!res.ok) showToast(res.error || "Chưa có file kết quả.", "warning");
   });
 
-  $("btn-open-browser").addEventListener("click", () => api().open_browser());
-  $("btn-check-login").addEventListener("click", () => api().check_login());
+  $("btn-open-browser").addEventListener("click", () => safeCall("open_browser"));
+  $("btn-check-login").addEventListener("click", () => safeCall("check_login"));
   $("btn-browse-excel").addEventListener("click", async () => {
-    const res = await api().browse_excel();
-    if (res && res.cancelled) return;
+    const res = await safeCall("browse_excel");
+    if (!res || res.cancelled) return;
     state.expectedResumeGroup = "";
     applyExcelResult(res);
   });
   $("sel-sheet").addEventListener("change", async () => {
-    const res = await api().select_sheet($("sel-sheet").value);
-    applyExcelResult(res);
+    const res = await safeCall("select_sheet", $("sel-sheet").value);
+    if (res) applyExcelResult(res);
   });
   $("sel-phone-col").addEventListener("change", async () => {
     const colIdx = parseInt($("sel-phone-col").value, 10);
     const startRow = parseInt($("inp-start-row").value, 10);
-    const res = await api().prepare_job(colIdx, startRow);
-    applyExcelResult(res);
+    const res = await safeCall("prepare_job", colIdx, startRow);
+    if (res) applyExcelResult(res);
   });
   $("btn-apply-row").addEventListener("click", async () => {
     const colIdx = parseInt($("sel-phone-col").value, 10);
     const startRow = parseInt($("inp-start-row").value, 10);
-    const res = await api().prepare_job(colIdx, startRow);
-    applyExcelResult(res);
+    const res = await safeCall("prepare_job", colIdx, startRow);
+    if (res) applyExcelResult(res);
   });
-  $("btn-confirm-group").addEventListener("click", () => api().confirm_group());
+  $("btn-confirm-group").addEventListener("click", () => safeCall("confirm_group"));
 
-  $("btn-start").addEventListener("click", () => api().start_job());
-  $("btn-pause").addEventListener("click", () => api().pause_job());
-  $("btn-resume").addEventListener("click", () => api().resume_job());
-  $("btn-stop").addEventListener("click", () => api().stop_job());
+  $("btn-start").addEventListener("click", () => safeCall("start_job"));
+  $("btn-pause").addEventListener("click", () => safeCall("pause_job"));
+  $("btn-resume").addEventListener("click", () => safeCall("resume_job"));
+  $("btn-stop").addEventListener("click", () => safeCall("stop_job"));
   $("banner-action").addEventListener("click", () => {
-    if (state.bannerActionMode === "retry") api().retry_throttle();
+    if (state.bannerActionMode === "retry") safeCall("retry_throttle");
   });
 
   $("btn-open-results").addEventListener("click", async () => {
-    const res = await api().open_results();
-    if (!res.ok) showToast(res.error || "File kết quả chưa được tạo.", "warning");
+    const res = await safeCall("open_results");
+    if (res && !res.ok) showToast(res.error || "File kết quả chưa được tạo.", "warning");
   });
-  $("btn-open-logs").addEventListener("click", () => api().open_logs());
+  $("btn-open-logs").addEventListener("click", () => safeCall("open_logs"));
 
   // Settings handlers
   document.querySelectorAll(".seg-btn").forEach((btn) => {
@@ -578,15 +723,28 @@
     else showToast(res.error || "Vui lòng kiểm tra lại các ô số.", "error");
   });
 
-  $("btn-check-update").addEventListener("click", async () => {
-    const res = await api().check_update($("cfg-update-url").value.trim());
-    if (!res.ok) showToast(res.error || "Chưa cấu hình URL cập nhật.", "info");
+  $("btn-check-update").addEventListener("click", runCheckUpdate);
+  $("btn-check-update-card").addEventListener("click", runCheckUpdate);
+  $("btn-install-update-card").addEventListener("click", runStartAutoUpdate);
+  $("btn-bar-update-now").addEventListener("click", runStartAutoUpdate);
+  $("btn-bar-update-detail").addEventListener("click", () => selectTab("settings"));
+  $("btn-bar-update-dismiss").addEventListener("click", () => {
+    state.updateDismissed = true;
+    $("update-bar").classList.add("hidden");
   });
+  $("btn-open-release-page").addEventListener("click", () => safeCall("open_release_page"));
 
+  let bootstrapped = false;
   async function bootstrap() {
-    if (!api()) return;
-    const init = await api().get_initial_state();
+    if (bootstrapped || !api()) return;
+    bootstrapped = true;
+    const init = await safeCall("get_initial_state");
+    if (!init) {
+      bootstrapped = false;
+      return;
+    }
     $("sidebar-version").textContent = `Tammi Adder - v${init.version}`;
+    $("update-status-text").textContent = `Phiên bản hiện tại: v${init.version} — Tự động kiểm tra bản mới qua GitHub.`;
     state.stateLabels = init.state_labels || {};
     state.presets = init.presets || {};
     state.recentSessions = init.recent_sessions || [];
@@ -595,7 +753,7 @@
     renderLogin(init.logged_in, init.login_message);
     renderRecentCard();
     (init.initial_logs || []).forEach((line) => appendLog(line));
-    await api().mark_ready();
+    await safeCall("mark_ready");
   }
 
   window.addEventListener("pywebviewready", bootstrap);

@@ -12,7 +12,7 @@ from pathlib import Path
 from playwright.sync_api import Page
 
 from tammi_adder import selectors
-from tammi_adder.phones import digits_only
+from tammi_adder.phones import canonical_vn_digits, digits_only
 
 logger = logging.getLogger(__name__)
 
@@ -402,6 +402,18 @@ class TammiPageDriver:
                     }
                 }
 
+                const normalizeVnDigits = (raw) => {
+                    const d = (raw || "").replace(/\D/g, "");
+                    if (d.startsWith("84") && d.length === 11) {
+                        return "0" + d.slice(2);
+                    }
+                    if (d.startsWith("840") && d.length === 12) {
+                        return "0" + d.slice(3);
+                    }
+                    return d;
+                };
+                const canonicalTarget = normalizeVnDigits(targetDigits);
+
                 let currentSection = "none";
                 let hasSearchHeading = false;
                 let hasInitialHeading = false;
@@ -409,9 +421,9 @@ class TammiPageDriver:
 
                 const vsRows = el.querySelectorAll(".app-virtual-scroll-row");
                 const inspectCardNode = (cardNode, cardIndex, section) => {
-                    const ownerEl = cardNode.querySelector("p.owner-name");
+                    const ownerEl = cardNode.querySelector("p.owner-name, .owner-name");
                     const rawOwner = ownerEl ? (ownerEl.innerText || "").trim() : "";
-                    const ownerDigits = rawOwner.replace(/\D/g, "");
+                    const ownerDigits = normalizeVnDigits(rawOwner);
                     const secEl = cardNode.querySelector("span.text-text-secondary");
                     let rawSecondary = secEl ? (secEl.innerText || "").trim() : "";
                     if (rawSecondary.startsWith("~")) {
@@ -478,7 +490,7 @@ class TammiPageDriver:
                 let match = null;
                 let hasBlank = false;
                 for (const c of activeCards) {
-                    if (c.ownerDigits === targetDigits && match === null) {
+                    if (c.ownerDigits === canonicalTarget && match === null) {
                         match = c;
                     }
                     if (c.isBlank) {
@@ -507,7 +519,8 @@ class TammiPageDriver:
 
     def _find_matching_card(self, dialog, target_digits: str):
         """Return matching card Locator inside search results (ignoring initial contacts lists)."""
-        state = self._inspect_dialog_state(dialog, target_digits)
+        norm_target = canonical_vn_digits(target_digits)
+        state = self._inspect_dialog_state(dialog, norm_target)
         match = state.get("match")
         if match is not None:
             idx = int(match["index"])
@@ -516,12 +529,12 @@ class TammiPageDriver:
             if idx < count:
                 candidate = cards.nth(idx)
                 phone_loc = selectors.card_phone_text(candidate)
-                if phone_loc.count() > 0 and digits_only(phone_loc.inner_text()) == target_digits:
+                if phone_loc.count() > 0 and canonical_vn_digits(phone_loc.inner_text()) == norm_target:
                     return candidate
             for i in range(count):
                 candidate = cards.nth(i)
                 phone_loc = selectors.card_phone_text(candidate)
-                if phone_loc.count() > 0 and digits_only(phone_loc.inner_text()) == target_digits:
+                if phone_loc.count() > 0 and canonical_vn_digits(phone_loc.inner_text()) == norm_target:
                     return candidate
         return None
 
@@ -560,9 +573,9 @@ class TammiPageDriver:
         """Type ``phone`` into the modal search box and wait for HIT or confirmed EMPTY."""
         self.open_modal()
         dialog = selectors.add_member_dialog(self.page)
-        target_digits = digits_only(phone)
+        target_digits = canonical_vn_digits(phone)
 
-        last_keystroke_at = self._type_search_phone(dialog, phone, target_digits, typing_delay_ms)
+        last_keystroke_at = self._type_search_phone(dialog, phone, digits_only(phone), typing_delay_ms)
 
         empty_first_seen_at: float | None = None
         unknown_first_seen_at: float | None = None
@@ -629,7 +642,7 @@ class TammiPageDriver:
     def tick_current(self, phone: str, timeout_sec: float = 5.0) -> int:
         """Tick the enabled checkbox for ``phone`` and verify 'Đã chọn (N)' increases by 1."""
         dialog = selectors.add_member_dialog(self.page)
-        target_digits = digits_only(phone)
+        target_digits = canonical_vn_digits(phone)
         card = self._find_matching_card(dialog, target_digits)
         if card is None:
             raise TammiPageError(f"Thẻ kết quả của số {phone} biến mất trước khi tick chọn")

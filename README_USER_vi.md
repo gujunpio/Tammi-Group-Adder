@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng Tammi Group Adder (Version 1.3)
+# Hướng dẫn sử dụng Tammi Group Adder (Version 1.4)
 
 Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm chat Tammi (`https://tammi.vn/chat`), tự động gom nhóm theo lô và tự động tạm nghỉ khi gặp giới hạn tìm kiếm.
 
@@ -7,12 +7,13 @@ Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm
 ## 1. Cài đặt nhanh trên máy khác (không cần cài Python)
 
 1. **Điều kiện máy tính:** Windows 10 hoặc Windows 11, đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
-2. **Tải & giải nén:** Chép file **`TammiAdder_v1.3.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
+2. **Tải & giải nén:** Chép file **`TammiAdder_v1.4.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
 3. **Mở phần mềm:** Mở thư mục vừa giải nén và nhấp đúp **`TammiAdder.exe`** (nhớ giữ nguyên cả thư mục `_internal` đi kèm cạnh file `.exe`, không tách riêng file `.exe` ra ngoài).
+   - *Lưu ý Edge WebView2:* Nếu máy Windows 10 cũ chưa có **Microsoft Edge WebView2**, app sẽ tự hỏi bạn có muốn **Cài đặt tự động (~1 phút)** (đã đính kèm sẵn bộ cài chính hãng Microsoft) hay **Dùng giao diện tiêu chuẩn** ngay lập tức. Bạn chỉ cần bấm 1 lần duy nhất; mọi thứ đều gộp trong **`TammiAdder.exe`**.
 4. **Cài đặt lần đầu trên máy mới:**
    - Nhấn **"Mở trình duyệt Tammi"** → tự đăng nhập tài khoản Tammi của máy đó (QR/OTP) 1 lần duy nhất; từ lần sau tool tự nhớ đăng nhập.
    - Mở tab **Cài đặt** nếu muốn chỉnh tốc độ hoặc giới hạn (mặc định là **Cân bằng** và **Không giới hạn lượt quét**).
-5. **Cập nhật phiên bản mới:** Chỉ cần giải nén đè vào thư mục chương trình cũ (`D:\TammiAdder\`); toàn bộ phiên đăng nhập, cài đặt và tiến độ đã chạy nằm riêng ở `%LOCALAPPDATA%\TammiAdder` nên không bị mất.
+5. **Cập nhật phiên bản mới (tự động trong app):** Từ phiên bản `v1.4`, khi có bản phát hành mới trên GitHub, app sẽ tự hiện thông báo ngay đầu cửa sổ (hoặc bấm **Kiểm tra cập nhật** trong tab **Cài đặt**) → bấm **Cập nhật ngay** để tự tải và nâng cấp trong vài giây; toàn bộ phiên đăng nhập, cài đặt và tiến độ đã chạy nằm riêng ở `%LOCALAPPDATA%\TammiAdder` nên không bị mất.
 
 ### Lưu ý cảnh báo Windows SmartScreen lần đầu chạy
 Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng xanh **"Windows protected your PC"**:

@@ -86,6 +86,7 @@
     const verifyMismatch = params.get("verifyMismatch") === "1";
     const populatedContacts = params.get("populatedContacts") === "1";
     const confirmCancel = params.get("confirmCancel") === "1";
+    const phoneFormat = params.get("phoneFormat") || "local";
     let isLoggedOut = params.get("loggedOut") === "1";
 
     // Default test directory; tests may override via window.__MOCK_DIRECTORY__
@@ -128,6 +129,9 @@
     };
 
     function formatPhone(digits) {
+      if (phoneFormat === "plus84" && digits.length === 10 && digits.startsWith("0")) {
+        return "+84 " + digits.slice(1, 4) + " " + digits.slice(4, 7) + " " + digits.slice(7);
+      }
       if (digits.length === 10) {
         return digits.slice(0, 4) + " " + digits.slice(4, 7) + " " + digits.slice(7);
       }

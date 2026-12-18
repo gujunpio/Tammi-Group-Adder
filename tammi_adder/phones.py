@@ -140,6 +140,16 @@ def digits_only(text: str) -> str:
     return _NON_DIGIT_RE.sub("", text)
 
 
+def canonical_vn_digits(text: str) -> str:
+    """Extract digits and normalize Vietnam +84/84 format to leading '0' (10 digits)."""
+    digits = digits_only(text)
+    if digits.startswith("84") and len(digits) == 11:
+        return "0" + digits[2:]
+    if digits.startswith("840") and len(digits) == 12:
+        return "0" + digits[3:]
+    return digits
+
+
 _REASON_VI = {
     "empty": "ô trống",
     "no_digits": "không có chữ số",

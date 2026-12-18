@@ -112,7 +112,7 @@ def result_cards(dialog: Locator) -> Locator:
 
 def card_phone_text(card: Locator) -> Locator:
     """Phone number element inside a result card."""
-    return card.locator("p.owner-name").first
+    return card.locator("p.owner-name, .owner-name").first
 
 
 def card_phone_header_row(card: Locator) -> Locator:

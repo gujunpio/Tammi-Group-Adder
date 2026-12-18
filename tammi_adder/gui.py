@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import os
 import queue
+import threading
 import tkinter as tk
 import tkinter.font as tkfont
 import webbrowser
@@ -47,6 +48,14 @@ from tammi_adder.excel_io import (
 from tammi_adder.paths import get_asset_path, get_logs_dir, get_recent_sessions_path
 from tammi_adder.phones import PhoneBatchSummary, prepare_phone_entries
 from tammi_adder.sessions import RecentSession, format_session_option, load_recent_sessions
+from tammi_adder.updater import (
+    UpdateInfo,
+    check_for_update,
+    check_install_dir_writable,
+    download_and_stage_update,
+    get_install_dir,
+    launch_windows_updater,
+)
 from tammi_adder.widgets_tammi import (
     RoundedButton,
     RoundedCard,
@@ -152,6 +161,8 @@ class TammiAdderApp:
         self.current_inspection: SheetInspection | None = None
         self.current_summary: PhoneBatchSummary | None = None
         self.results_path: Path | None = None
+        self._latest_update: UpdateInfo | None = None
+        self._update_in_progress = False
 
         self._build_ui()
         if initial_logs:
@@ -160,6 +171,7 @@ class TammiAdderApp:
 
         self.root.protocol("WM_DELETE_WINDOW", self._on_close)
         self.root.after(100, self._poll_events)
+        self.root.after(2000, self._schedule_startup_update_check)
 
     # --- Theme & styling helpers ---
 
@@ -601,6 +613,47 @@ class TammiAdderApp:
             pady=5,
         )
         self.lbl_state.pack(side="left")
+
+        # Online Update Notification Bar (hidden by default; packs above content_stack)
+        self.update_bar_frame = tk.Frame(
+            workspace,
+            bg=T.BRAND_SOFT_BG,
+            padx=14,
+            pady=7,
+            highlightbackground=T.BRAND_SOFT_BORDER,
+            highlightthickness=1,
+        )
+        self.update_bar_label = tk.Label(
+            self.update_bar_frame,
+            text="",
+            bg=T.BRAND_SOFT_BG,
+            fg=T.TEXT_PRIMARY,
+            anchor="w",
+            justify="left",
+            wraplength=640,
+            font=(self._font_family, 9, "bold"),
+        )
+        self.update_bar_label.pack(side="left", fill="x", expand=True)
+        self.btn_update_now = self._make_button(
+            self.update_bar_frame,
+            "Cập nhật ngay",
+            self._on_install_update,
+            variant="primary",
+            padx=10,
+            pady=4,
+            parent_bg=T.BRAND_SOFT_BG,
+        )
+        self.btn_update_now.pack(side="left", padx=(8, 6))
+        self.btn_update_dismiss = self._make_button(
+            self.update_bar_frame,
+            "Để sau",
+            lambda: self.update_bar_frame.pack_forget(),
+            variant="secondary",
+            padx=8,
+            pady=4,
+            parent_bg=T.BRAND_SOFT_BG,
+        )
+        self.btn_update_dismiss.pack(side="left")
 
         # Compact Alert Banner (hidden by default; packs directly above content stack)
         self.banner_frame = tk.Frame(
@@ -1603,12 +1656,149 @@ class TammiAdderApp:
     def _on_save_settings(self) -> None:
         self._save_current_settings(show_notice=True)
 
+    def _schedule_startup_update_check(self) -> None:
+        if not self.root.winfo_exists():
+            return
+        url = self.config.update_url
+
+        def _bg() -> None:
+            try:
+                info = check_for_update(url, current_version=APP_VERSION, timeout=8.0)
+            except Exception:  # noqa: BLE001
+                return
+            if info.has_update:
+                try:
+                    self.root.after(0, lambda i=info: self._show_update_bar(i))
+                except tk.TclError:
+                    pass
+
+        threading.Thread(target=_bg, name="TammiTkUpdateCheck", daemon=True).start()
+
+    def _show_update_bar(self, info: UpdateInfo) -> None:
+        self._latest_update = info
+        self.update_bar_label.config(
+            text=f"Đã có phiên bản mới v{info.latest_version} (hiện tại v{info.current_version})."
+        )
+        self.btn_update_now.config(
+            text="Cập nhật ngay" if info.can_auto_install else "Mở trang tải"
+        )
+        if not self.update_bar_frame.winfo_manager():
+            self.update_bar_frame.pack(fill="x", before=self.content_stack)
+
     def _on_check_update(self) -> None:
         url = self.var_update_url.get().strip() or self.config.update_url
-        if not url:
-            messagebox.showinfo("Cập nhật", "Chưa cấu hình URL cập nhật.")
+
+        def _bg() -> None:
+            try:
+                info = check_for_update(url, current_version=APP_VERSION, timeout=10.0)
+            except Exception as exc:  # noqa: BLE001
+                try:
+                    self.root.after(
+                        0,
+                        lambda m=str(exc): messagebox.showwarning("Kiểm tra cập nhật", m),
+                    )
+                except tk.TclError:
+                    pass
+                return
+
+            def _ui_done() -> None:
+                self._latest_update = info
+                if not info.has_update:
+                    messagebox.showinfo("Cập nhật", info.message)
+                    return
+                self._show_update_bar(info)
+                notes_block = f"\n\nNội dung thay đổi:\n{info.notes}" if info.notes else ""
+                if info.can_auto_install:
+                    if messagebox.askyesno(
+                        f"Có phiên bản mới v{info.latest_version}",
+                        f"{info.message}{notes_block}\n\nBạn có muốn tự động tải và cập nhật ngay bây giờ không?",
+                    ):
+                        self._on_install_update()
+                else:
+                    if messagebox.askyesno(
+                        f"Có phiên bản mới v{info.latest_version}",
+                        f"{info.message}{notes_block}\n\nMở trang tải bản mới trên trình duyệt?",
+                    ):
+                        target = info.html_url or info.download_url
+                        if target:
+                            webbrowser.open(target)
+
+            try:
+                self.root.after(0, _ui_done)
+            except tk.TclError:
+                pass
+
+        threading.Thread(target=_bg, name="TammiTkUpdateManual", daemon=True).start()
+
+    def _on_install_update(self) -> None:
+        if self.worker_state == "RUNNING":
+            messagebox.showwarning(
+                "Đang chạy",
+                "Vui lòng bấm Dừng quá trình quét trước khi cập nhật phần mềm.",
+            )
             return
-        webbrowser.open(url)
+        if self._update_in_progress:
+            return
+        info = self._latest_update
+        if info is None or not info.has_update:
+            self._on_check_update()
+            return
+        if not info.can_auto_install:
+            target = info.html_url or info.download_url
+            if target:
+                webbrowser.open(target)
+            return
+
+        install_dir = get_install_dir()
+        writable, err_msg = check_install_dir_writable(install_dir)
+        if not writable:
+            messagebox.showerror("Không thể tự cập nhật", err_msg)
+            return
+
+        self._update_in_progress = True
+        self._set_button_enabled(self.btn_update_now, False)
+        self.update_bar_label.config(text=f"Đang tải phiên bản v{info.latest_version}...")
+
+        def _bg_dl() -> None:
+            last_pct = -1
+
+            def _prog(done: int, total: int, phase: str) -> None:
+                nonlocal last_pct
+                if phase == "extracting":
+                    txt = "Đang kiểm tra và giải nén gói cập nhật..."
+                else:
+                    pct = int(min(99, (done * 100) / total)) if total > 0 else 0
+                    if pct == last_pct:
+                        return
+                    last_pct = pct
+                    txt = f"Đang tải phiên bản v{info.latest_version}: {pct}%..."
+                try:
+                    self.root.after(0, lambda t=txt: self.update_bar_label.config(text=t))
+                except tk.TclError:
+                    pass
+
+            try:
+                staging_root, zip_path = download_and_stage_update(info, progress_cb=_prog)
+                launch_windows_updater(staging_root, install_dir, zip_path=zip_path)
+
+                def _exit_now() -> None:
+                    self.cmd_queue.put(CmdShutdown())
+                    self.root.destroy()
+
+                self.root.after(200, _exit_now)
+            except Exception as exc:  # noqa: BLE001
+                def _fail(msg: str = str(exc)) -> None:
+                    self._update_in_progress = False
+                    self._set_button_enabled(self.btn_update_now, True)
+                    self.update_bar_label.config(text=f"Lỗi cập nhật: {msg}")
+                    messagebox.showerror("Cập nhật thất bại", msg)
+
+                try:
+                    self.root.after(0, _fail)
+                except tk.TclError:
+                    pass
+
+        threading.Thread(target=_bg_dl, name="TammiTkUpdater", daemon=True).start()
 
     def _on_open_results(self) -> None:
         if not self.results_path or not self.results_path.exists():

@@ -34,6 +34,7 @@
             <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.01a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51h.01a1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.01a1.65 1.65 0 0 0 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
           </svg>
           <span>Cài đặt</span>
+          <span id="nav-settings-dot" class="nav-dot hidden" title="Có bản cập nhật mới"></span>
         </button>
       </nav>
 
@@ -43,7 +44,7 @@
           <div id="phase-pill" class="phase-pill">Danh sách chính</div>
         </div>
         <div class="sidebar-tip">Mẹo: Mở cửa sổ Tammi toàn màn hình để thao tác ổn định nhất.</div>
-        <div id="sidebar-version" class="sidebar-version">Tammi Adder - v1.3</div>
+        <div id="sidebar-version" class="sidebar-version">Tammi Adder - v1.4</div>
       </div>
     </aside>
 
@@ -59,6 +60,18 @@
           <div id="state-pill" class="pill"><span class="dot"></span><span id="state-text">Trạng thái: Chờ sẵn sàng</span></div>
         </div>
       </header>
+
+      <div id="update-bar" class="update-bar hidden">
+        <div class="update-bar-left">
+          <span id="update-bar-badge" class="update-badge">Mới</span>
+          <span id="update-bar-text" class="update-bar-text"></span>
+        </div>
+        <div class="update-bar-actions">
+          <button id="btn-bar-update-now" class="btn btn-primary btn-sm" type="button">Cập nhật ngay</button>
+          <button id="btn-bar-update-detail" class="btn btn-sm" type="button">Xem chi tiết</button>
+          <button id="btn-bar-update-dismiss" class="btn btn-sm" type="button">Để sau</button>
+        </div>
+      </div>
 
       <div id="alert-banner" class="alert-banner hidden">
         <span id="banner-text"></span>
@@ -195,6 +208,30 @@
 
         <!-- TAB 2: SETTINGS -->
         <section id="tab-settings" class="tab-pane hidden">
+          <div class="card" id="update-settings-card">
+            <div class="card-head">
+              <div class="card-title">Cập nhật phần mềm trực tuyến</div>
+              <div class="card-sub">Tự động nhận thông báo khi có bản mới trên GitHub và cập nhật 1 chạm</div>
+            </div>
+            <div class="row row-between">
+              <div id="update-status-text" class="summary-line" style="margin-top:0;font-weight:500">
+                Phiên bản hiện tại: v1.4 — Sẵn sàng kiểm tra cập nhật.
+              </div>
+              <div class="row">
+                <button id="btn-check-update-card" class="btn btn-sm" type="button">Kiểm tra cập nhật</button>
+                <button id="btn-install-update-card" class="btn btn-primary btn-sm hidden" type="button">Cập nhật ngay</button>
+                <button id="btn-open-release-page" class="btn btn-sm hidden" type="button">Mở trang GitHub</button>
+              </div>
+            </div>
+            <div id="update-notes-box" class="update-notes hidden"></div>
+            <div id="update-progress-wrap" class="update-progress-wrap hidden">
+              <div id="update-progress-label" class="update-progress-label">Đang tải bản cập nhật...</div>
+              <div class="progress-track" style="margin-bottom:0">
+                <div id="update-progress-fill" class="progress-fill"></div>
+              </div>
+            </div>
+          </div>
+
           <div class="card">
             <div class="card-head">
               <div class="card-title">Chế độ tốc độ</div>
