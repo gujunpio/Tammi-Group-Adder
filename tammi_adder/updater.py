@@ -7,6 +7,7 @@ import logging
 import os
 import re
 import shutil
+import ssl
 import subprocess
 import sys
 import threading
@@ -195,6 +196,27 @@ def parse_release_payload(
     )
 
 
+def _build_ssl_context() -> ssl.SSLContext:
+    """Build an SSL context trusting both Windows system CAs and bundled certifi roots.
+
+    Some Windows 10 machines lack refreshed Root CA entries for GitHub in the local
+    store that Python's OpenSSL reads, causing ``unable to get local issuer certificate``.
+    Loading ``certifi.where()`` on top of ``ssl.create_default_context()`` keeps full TLS
+    certificate & hostname verification enabled while trusting both standard public CAs
+    and corporate/antivirus proxy roots installed in Windows.
+    """
+    ctx = ssl.create_default_context()
+    try:
+        import certifi
+
+        cafile = certifi.where()
+        if cafile and Path(cafile).is_file():
+            ctx.load_verify_locations(cafile=cafile)
+    except Exception as exc:
+        logger.debug("Không nạp được chứng chỉ gốc certifi bổ sung: %s", exc)
+    return ctx
+
+
 def check_for_update(
     update_url: str | None = None,
     *,
@@ -210,8 +232,11 @@ def check_for_update(
             "Accept": "application/vnd.github+json",
         },
     )
+    urlopen_kwargs: dict[str, Any] = {"timeout": timeout}
+    if endpoint.lower().startswith("https://"):
+        urlopen_kwargs["context"] = _build_ssl_context()
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, **urlopen_kwargs) as resp:
             raw = resp.read().decode("utf-8", errors="replace")
         data = json.loads(raw)
         if not isinstance(data, dict):
@@ -270,8 +295,12 @@ def download_and_stage_update(
     downloaded = 0
     total = info.asset_size
 
+    urlopen_kwargs: dict[str, Any] = {"timeout": timeout}
+    if info.download_url.lower().startswith("https://"):
+        urlopen_kwargs["context"] = _build_ssl_context()
+
     try:
-        with urllib.request.urlopen(req, timeout=timeout) as resp:
+        with urllib.request.urlopen(req, **urlopen_kwargs) as resp:
             hdr_len = resp.headers.get("Content-Length")
             if hdr_len and hdr_len.isdigit():
                 total = int(hdr_len)

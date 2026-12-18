@@ -582,6 +582,10 @@ html, body {
   flex-shrink: 0;
 }
 
+.btn.hidden {
+  display: none;
+}
+
 /* Status Pills */
 .pill {
   display: inline-flex;

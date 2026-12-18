@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import json
 import queue
+import ssl
 import zipfile
 from pathlib import Path
 
@@ -16,6 +17,7 @@ from tammi_adder.config import (
 )
 from tammi_adder.updater import (
     UpdateInfo,
+    _build_ssl_context,
     download_and_stage_update,
     is_newer_version,
     normalize_update_url,
@@ -176,3 +178,27 @@ def test_webui_bridge_blocks_auto_update_while_running(tmp_path):
     res = bridge.start_auto_update()
     assert res["ok"] is False
     assert "Dừng" in res["error"]
+
+
+def test_ssl_context_loads_certifi_and_enforces_verification():
+    import certifi
+
+    assert Path(certifi.where()).is_file()
+    ctx = _build_ssl_context()
+    assert ctx.verify_mode == ssl.CERT_REQUIRED
+    assert ctx.check_hostname is True
+    stats = ctx.cert_store_stats()
+    assert stats["x509_ca"] >= 50
+
+
+def test_webui_settings_has_single_check_update_button_and_btn_hidden_css():
+    webui_dir = Path(__file__).resolve().parent.parent / "tammi_adder" / "webui"
+    html = (webui_dir / "index.html").read_text(encoding="utf-8")
+    css = (webui_dir / "styles.css").read_text(encoding="utf-8")
+    js = (webui_dir / "app.js").read_text(encoding="utf-8")
+
+    assert html.count("Kiểm tra cập nhật</button>") == 1
+    assert 'id="btn-check-update-card"' in html
+    assert 'id="btn-check-update"' not in html
+    assert 'btn-check-update"' not in js
+    assert ".btn.hidden" in css

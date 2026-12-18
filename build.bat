@@ -7,7 +7,7 @@ if not exist ".venv\Scripts\pyinstaller.exe" (
     exit /b 1
 )
 
-set "ZIP_PATH=dist\TammiAdder_v1.4.zip"
+set "ZIP_PATH=dist\TammiAdder_v1.4.1.zip"
 
 if exist "build" rmdir /s /q "build"
 if exist "dist\TammiAdder" rmdir /s /q "dist\TammiAdder"
@@ -27,6 +27,7 @@ if exist "%ZIP_PATH%" del /q "%ZIP_PATH%"
     --collect-all pythonnet ^
     --collect-all clr_loader ^
     --collect-all playwright ^
+    --collect-data certifi ^
     tammi_adder\app.py
 
 if errorlevel 1 (

@@ -512,6 +512,7 @@
       statusEl.textContent = info.message || `Bạn đang dùng phiên bản mới nhất (v${info.current_version}).`;
       statusEl.style.color = "var(--success-fg)";
       btnInstall.classList.add("hidden");
+      btnOpenPage.classList.add("hidden");
       notesEl.classList.add("hidden");
       if (opts.showToastOnNoUpdate) {
         showToast(statusEl.textContent, "success");
@@ -548,15 +549,12 @@
   }
 
   async function runCheckUpdate() {
-    const btn1 = $("btn-check-update");
-    const btn2 = $("btn-check-update-card");
-    btn1.disabled = true;
-    btn2.disabled = true;
+    const btn = $("btn-check-update-card");
+    if (btn) btn.disabled = true;
     $("update-status-text").textContent = "Đang kiểm tra bản cập nhật mới trên GitHub...";
     $("update-status-text").style.color = "var(--text-secondary)";
     const res = await safeCall("check_update", $("cfg-update-url").value.trim());
-    btn1.disabled = false;
-    btn2.disabled = false;
+    if (btn) btn.disabled = false;
     if (!res) return;
     if (!res.ok) {
       $("update-status-text").textContent = res.error || "Không thể kiểm tra cập nhật.";
@@ -723,7 +721,6 @@
     else showToast(res.error || "Vui lòng kiểm tra lại các ô số.", "error");
   });
 
-  $("btn-check-update").addEventListener("click", runCheckUpdate);
   $("btn-check-update-card").addEventListener("click", runCheckUpdate);
   $("btn-install-update-card").addEventListener("click", runStartAutoUpdate);
   $("btn-bar-update-now").addEventListener("click", runStartAutoUpdate);
