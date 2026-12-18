@@ -350,6 +350,15 @@ def _ps_quote(value: str) -> str:
     return "'" + value.replace("'", "''") + "'"
 
 
+def _find_powershell_exe() -> str:
+    """Resolve full path to Windows PowerShell 5.1, falling back to PATH."""
+    sys_root = Path(os.environ.get("SystemRoot", r"C:\Windows"))
+    candidate = sys_root / "System32" / "WindowsPowerShell" / "v1.0" / "powershell.exe"
+    if candidate.is_file():
+        return str(candidate)
+    return "powershell.exe"
+
+
 def launch_windows_updater(
     staging_root: Path,
     install_dir: Path,
@@ -359,15 +368,18 @@ def launch_windows_updater(
     current_pid: int | None = None,
     updates_dir: Path | None = None,
     logs_dir: Path | None = None,
+    relaunch: bool = True,
 ) -> Path:
-    """Spawn a detached PowerShell updater script that swaps files after exit and restarts app."""
+    """Spawn a hidden PowerShell updater script that swaps files after exit and restarts app."""
     pid = current_pid if current_pid is not None else os.getpid()
     u_dir = updates_dir or get_updates_dir()
     u_dir.mkdir(parents=True, exist_ok=True)
     log_file = (logs_dir or get_logs_dir()) / "updater.log"
+    log_file.parent.mkdir(parents=True, exist_ok=True)
     script_path = u_dir / "apply_update.ps1"
 
     zip_arg = str(zip_path) if zip_path is not None else ""
+    relaunch_flag = "$true" if relaunch else "$false"
     script_body = f"""$ErrorActionPreference = 'Stop'
 $targetPid = {pid}
 $stagingDir = {_ps_quote(str(staging_root.resolve()))}
@@ -375,18 +387,32 @@ $installDir = {_ps_quote(str(install_dir.resolve()))}
 $exeName = {_ps_quote(exe_name)}
 $zipFile = {_ps_quote(zip_arg)}
 $logFile = {_ps_quote(str(log_file.resolve()))}
+$shouldRelaunch = {relaunch_flag}
 
 function Write-Log([string]$msg) {{
     $ts = Get-Date -Format 'yyyy-MM-dd HH:mm:ss'
     Add-Content -Path $logFile -Value "$ts $msg" -Encoding UTF8 -ErrorAction SilentlyContinue
 }}
 
+function Invoke-WithRetry([scriptblock]$Action, [string]$Label, [int]$Retries = 15, [int]$DelayMs = 500) {{
+    for ($attempt = 1; $attempt -le $Retries; $attempt++) {{
+        try {{
+            & $Action
+            return
+        }} catch {{
+            if ($attempt -ge $Retries) {{ throw }}
+            Write-Log "Thu lai $Label (lan $attempt/$Retries): $($_.Exception.Message)"
+            Start-Sleep -Milliseconds $DelayMs
+        }}
+    }}
+}}
+
 Write-Log "Bat dau cap nhat vao $installDir (cho PID $targetPid thoat)"
-for ($i = 0; $i -lt 80; $i++) {{
+for ($i = 0; $i -lt 120; $i++) {{
     if (-not (Get-Process -Id $targetPid -ErrorAction SilentlyContinue)) {{ break }}
     Start-Sleep -Milliseconds 250
 }}
-Start-Sleep -Milliseconds 500
+Start-Sleep -Milliseconds 800
 
 $oldInternal = Join-Path $installDir '_internal'
 $bakInternal = Join-Path $installDir '_internal_old_bak'
@@ -394,18 +420,25 @@ $newInternal = Join-Path $stagingDir '_internal'
 
 try {{
     if (Test-Path $bakInternal) {{
-        Remove-Item -Path $bakInternal -Recurse -Force -ErrorAction SilentlyContinue
+        Invoke-WithRetry -Label "xoa _internal_old_bak cu" -Action {{
+            Remove-Item -Path $bakInternal -Recurse -Force
+        }}
     }}
     if ((Test-Path $oldInternal) -and (Test-Path $newInternal)) {{
-        Move-Item -Path $oldInternal -Destination $bakInternal -Force
+        Invoke-WithRetry -Label "doi ten _internal cu" -Action {{
+            Move-Item -Path $oldInternal -Destination $bakInternal -Force
+        }}
     }}
 
     Get-ChildItem -Path $stagingDir -Force | ForEach-Object {{
-        $dest = Join-Path $installDir $_.Name
-        if ($_.PSIsContainer) {{
-            Copy-Item -Path $_.FullName -Destination $dest -Recurse -Force
-        }} else {{
-            Copy-Item -Path $_.FullName -Destination $dest -Force
+        $item = $_
+        $dest = Join-Path $installDir $item.Name
+        Invoke-WithRetry -Label ("sao chep " + $item.Name) -Action {{
+            if ($item.PSIsContainer) {{
+                Copy-Item -Path $item.FullName -Destination $dest -Recurse -Force
+            }} else {{
+                Copy-Item -Path $item.FullName -Destination $dest -Force
+            }}
         }}
     }}
 
@@ -427,21 +460,33 @@ if ($zipFile -and (Test-Path $zipFile)) {{
     Remove-Item -Path $zipFile -Force -ErrorAction SilentlyContinue
 }}
 
-$exePath = Join-Path $installDir $exeName
-if (Test-Path $exePath) {{
-    Write-Log "Khoi dong lai $exePath"
-    Start-Process -FilePath $exePath -WorkingDirectory $installDir
+if ($shouldRelaunch) {{
+    $exePath = Join-Path $installDir $exeName
+    if (Test-Path $exePath) {{
+        Write-Log "Khoi dong lai $exePath"
+        try {{
+            Start-Process -FilePath $exePath -WorkingDirectory $installDir
+        }} catch {{
+            Write-Log "LOI khoi dong lai ung dung: $($_.Exception.Message)"
+        }}
+    }} else {{
+        Write-Log "Khong tim thay $exePath de khoi dong lai."
+    }}
 }}
 """
     script_path.write_text(script_body, encoding="utf-8-sig")
 
     if sys.platform == "win32":
+        # Note: Do NOT combine DETACHED_PROCESS with PowerShell on Windows —
+        # powershell.exe exits immediately with code 0 without executing -File
+        # when launched with DETACHED_PROCESS. CREATE_NO_WINDOW + CREATE_NEW_PROCESS_GROUP
+        # keeps the script hidden and independent from the exiting parent app.
         creation_flags = getattr(subprocess, "CREATE_NO_WINDOW", 0) | getattr(
-            subprocess, "DETACHED_PROCESS", 0
+            subprocess, "CREATE_NEW_PROCESS_GROUP", 0
         )
         subprocess.Popen(
             [
-                "powershell.exe",
+                _find_powershell_exe(),
                 "-NoProfile",
                 "-ExecutionPolicy",
                 "Bypass",
@@ -451,6 +496,9 @@ if (Test-Path $exePath) {{
                 str(script_path),
             ],
             creationflags=creation_flags,
+            stdin=subprocess.DEVNULL,
+            stdout=subprocess.DEVNULL,
+            stderr=subprocess.DEVNULL,
             close_fds=True,
         )
     return script_path

@@ -5,6 +5,8 @@ from __future__ import annotations
 import json
 import queue
 import ssl
+import sys
+import time
 import zipfile
 from pathlib import Path
 
@@ -20,6 +22,7 @@ from tammi_adder.updater import (
     _build_ssl_context,
     download_and_stage_update,
     is_newer_version,
+    launch_windows_updater,
     normalize_update_url,
     parse_release_payload,
     parse_version,
@@ -202,3 +205,48 @@ def test_webui_settings_has_single_check_update_button_and_btn_hidden_css():
     assert 'id="btn-check-update"' not in html
     assert 'btn-check-update"' not in js
     assert ".btn.hidden" in css
+
+
+@pytest.mark.skipif(sys.platform != "win32", reason="Windows-only updater script test")
+def test_launch_windows_updater_actually_executes_and_swaps_files(tmp_path):
+    install_dir = tmp_path / "install"
+    staging_dir = tmp_path / "staging"
+    updates_dir = tmp_path / "updates"
+    logs_dir = tmp_path / "logs"
+    fake_zip = updates_dir / "TammiAdder_v1.4.2.zip"
+
+    (install_dir / "_internal").mkdir(parents=True)
+    (install_dir / "_internal" / "old.txt").write_text("old", encoding="utf-8")
+    (install_dir / "TammiAdder.exe").write_text("old-exe", encoding="utf-8")
+
+    (staging_dir / "_internal").mkdir(parents=True)
+    (staging_dir / "_internal" / "new.txt").write_text("new", encoding="utf-8")
+    (staging_dir / "TammiAdder.exe").write_text("new-exe", encoding="utf-8")
+
+    updates_dir.mkdir(parents=True)
+    fake_zip.write_bytes(b"PK-dummy")
+
+    # Use a non-existent PID so script proceeds immediately; relaunch=False since fake exe is text.
+    launch_windows_updater(
+        staging_dir,
+        install_dir,
+        zip_path=fake_zip,
+        current_pid=999999,
+        updates_dir=updates_dir,
+        logs_dir=logs_dir,
+        relaunch=False,
+    )
+
+    deadline = time.monotonic() + 15.0
+    marker = install_dir / "_internal" / "new.txt"
+    while time.monotonic() < deadline and not marker.exists():
+        time.sleep(0.2)
+
+    assert marker.exists(), "apply_update.ps1 did not execute or copy _internal"
+    assert (install_dir / "TammiAdder.exe").read_text(encoding="utf-8") == "new-exe"
+    assert not (install_dir / "_internal" / "old.txt").exists()
+    assert not (install_dir / "_internal_old_bak").exists()
+    assert not fake_zip.exists()
+    ulog = logs_dir / "updater.log"
+    assert ulog.is_file()
+    assert "Sao chep ban moi thanh cong" in ulog.read_text(encoding="utf-8-sig")
