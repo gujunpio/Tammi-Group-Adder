@@ -9,7 +9,10 @@ from tammi_adder.logging_setup import setup_logging
 from tammi_adder.sessions import (
     MAX_RECENT_SESSIONS,
     RecentSession,
+    get_group_snapshot,
+    load_group_snapshots,
     load_recent_sessions,
+    record_group_snapshot,
     record_recent_session,
 )
 
@@ -72,3 +75,34 @@ def test_logging_setup_uses_vietnamese_severity_labels(tmp_path):
     assert any("[THÔNG BÁO] Khởi chạy thử" in line for line in lines)
     assert any("[CẢNH BÁO] Cảnh báo thử" in line for line in lines)
     assert any("[LỖI] Lỗi thử" in line for line in lines)
+
+
+def test_group_member_snapshots_persist_and_accumulate_invited(tmp_path):
+    p = tmp_path / "group_snapshots.json"
+    assert load_group_snapshots(p) == {}
+    assert get_group_snapshot("Nhóm A", path=p) is None
+
+    # Corrupt file falls back cleanly
+    p.write_text("{corrupt", encoding="utf-8")
+    assert load_group_snapshots(p) == {}
+
+    s1 = record_group_snapshot("Nhóm A", 1632, invited_delta=0, reset_invited=True, path=p)
+    assert s1.last_member_count == 1632
+    assert s1.invited_since_last_check == 0
+
+    s2 = record_group_snapshot("Nhóm A", 1632, invited_delta=10, path=p)
+    assert s2.invited_since_last_check == 10
+    s3 = record_group_snapshot("Nhóm A", 1635, invited_delta=10, path=p)
+    assert s3.last_member_count == 1635
+    assert s3.invited_since_last_check == 20
+
+    loaded = get_group_snapshot("Nhóm A", path=p)
+    assert loaded is not None
+    assert loaded.last_member_count == 1635
+    assert loaded.invited_since_last_check == 20
+    assert loaded.updated_at != ""
+
+    # Reset invited on new session confirm
+    s4 = record_group_snapshot("Nhóm A", 1660, invited_delta=0, reset_invited=True, path=p)
+    assert s4.last_member_count == 1660
+    assert s4.invited_since_last_check == 0

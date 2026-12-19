@@ -96,6 +96,10 @@ class EvtGroupConfirmed:
     group_name: str = ""
     member_count: int | None = None
     error: str = ""
+    prev_member_count: int | None = None
+    member_delta: int | None = None
+    prev_updated_at: str = ""
+    prev_invited_count: int = 0
 
 
 @dataclass(frozen=True)

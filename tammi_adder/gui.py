@@ -913,6 +913,16 @@ class TammiAdderApp:
             pady=4,
         )
         self.lbl_group_info.pack(side="left")
+        self.lbl_group_delta = tk.Label(
+            step3,
+            text="",
+            bg=T.BG_CARD,
+            fg=T.TEXT_SECONDARY,
+            font=(self._font_family, 9),
+            anchor="w",
+            justify="left",
+        )
+        self.lbl_group_delta.pack(fill="x", pady=(6, 0))
 
         # Execution Control Bar Card (rounded white floating card)
         ctrl_card = RoundedCard(
@@ -1879,6 +1889,42 @@ class TammiAdderApp:
                     fg=T.SEMANTIC_SUCCESS_FG,
                     border=T.SEMANTIC_SUCCESS_BORDER,
                 )
+                if evt.prev_member_count is not None and evt.member_delta is not None:
+                    at = f" lúc {evt.prev_updated_at}" if evt.prev_updated_at else ""
+                    inv = (
+                        f" (phiên trước đã gửi mời {evt.prev_invited_count} số)"
+                        if evt.prev_invited_count > 0
+                        else ""
+                    )
+                    if evt.member_delta > 0:
+                        self.lbl_group_delta.config(
+                            text=(
+                                f"So với phiên trước ({evt.prev_member_count} thành viên{at}): "
+                                f"+{evt.member_delta} thành viên mới đã chấp nhận vào nhóm{inv}."
+                            ),
+                            fg=T.SEMANTIC_SUCCESS_FG,
+                            font=(self._font_family, 9, "bold"),
+                        )
+                    elif evt.member_delta == 0:
+                        self.lbl_group_delta.config(
+                            text=(
+                                f"So với phiên trước ({evt.prev_member_count} thành viên{at}): "
+                                f"chưa có thêm thành viên mới chấp nhận vào nhóm{inv}."
+                            ),
+                            fg=T.TEXT_SECONDARY,
+                            font=(self._font_family, 9),
+                        )
+                    else:
+                        self.lbl_group_delta.config(
+                            text=(
+                                f"So với phiên trước ({evt.prev_member_count} thành viên{at}): "
+                                f"thay đổi {evt.member_delta} thành viên ({evt.prev_member_count} → {evt.member_count}){inv}."
+                            ),
+                            fg=T.SEMANTIC_WARNING_FG,
+                            font=(self._font_family, 9),
+                        )
+                else:
+                    self.lbl_group_delta.config(text="")
                 if (
                     self._expected_resume_group
                     and self._expected_resume_group != evt.group_name

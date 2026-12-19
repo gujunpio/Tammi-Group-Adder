@@ -8,7 +8,7 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any
 
-from tammi_adder.paths import get_recent_sessions_path
+from tammi_adder.paths import get_group_snapshots_path, get_recent_sessions_path
 
 MAX_RECENT_SESSIONS = 8
 
@@ -146,3 +146,116 @@ def format_session_option(sess: RecentSession) -> str:
     """Format compact single-line dropdown option for a saved session."""
     filename = Path(sess.input_path).name
     return f"{filename} • {sess.sheet} (từ dòng {sess.start_row}) — {sess.group_name}"
+
+
+@dataclass
+class GroupMemberSnapshot:
+    """Persisted member count snapshot for a Tammi group across sessions."""
+
+    group_name: str
+    last_member_count: int
+    invited_since_last_check: int = 0
+    updated_at: str = ""
+
+    def to_dict(self) -> dict[str, Any]:
+        return asdict(self)
+
+    @classmethod
+    def from_dict(cls, raw: dict[str, Any]) -> GroupMemberSnapshot | None:
+        name = str(raw.get("group_name") or "").strip()
+        if not name:
+            return None
+        try:
+            count = int(raw.get("last_member_count"))  # type: ignore[arg-type]
+        except (TypeError, ValueError):
+            return None
+        try:
+            invited = max(0, int(raw.get("invited_since_last_check") or 0))
+        except (TypeError, ValueError):
+            invited = 0
+        return cls(
+            group_name=name,
+            last_member_count=count,
+            invited_since_last_check=invited,
+            updated_at=str(raw.get("updated_at") or ""),
+        )
+
+
+def load_group_snapshots(path: Path | None = None) -> dict[str, GroupMemberSnapshot]:
+    """Load saved per-group member snapshots keyed by group name."""
+    target = path or get_group_snapshots_path()
+    if not target.exists():
+        return {}
+    try:
+        raw = json.loads(target.read_text(encoding="utf-8-sig"))
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(raw, dict):
+        return {}
+
+    out: dict[str, GroupMemberSnapshot] = {}
+    for key, val in raw.items():
+        if not isinstance(val, dict):
+            continue
+        snap = GroupMemberSnapshot.from_dict(val)
+        if snap is not None:
+            out[snap.group_name] = snap
+        elif isinstance(key, str) and key.strip():
+            merged = dict(val)
+            merged.setdefault("group_name", key.strip())
+            snap = GroupMemberSnapshot.from_dict(merged)
+            if snap is not None:
+                out[snap.group_name] = snap
+    return out
+
+
+def save_group_snapshots(
+    snapshots: dict[str, GroupMemberSnapshot],
+    path: Path | None = None,
+) -> Path:
+    """Persist per-group member snapshots atomically."""
+    target = path or get_group_snapshots_path()
+    target.parent.mkdir(parents=True, exist_ok=True)
+    payload = {name: snap.to_dict() for name, snap in snapshots.items()}
+    tmp = target.with_suffix(".json.tmp")
+    tmp.write_text(json.dumps(payload, indent=2, ensure_ascii=False), encoding="utf-8")
+    tmp.replace(target)
+    return target
+
+
+def get_group_snapshot(
+    group_name: str,
+    path: Path | None = None,
+) -> GroupMemberSnapshot | None:
+    """Return the saved snapshot for ``group_name`` if present."""
+    clean = (group_name or "").strip()
+    if not clean:
+        return None
+    return load_group_snapshots(path=path).get(clean)
+
+
+def record_group_snapshot(
+    group_name: str,
+    member_count: int,
+    *,
+    invited_delta: int = 0,
+    reset_invited: bool = False,
+    path: Path | None = None,
+) -> GroupMemberSnapshot:
+    """Upsert member count (and optional invited counter) for ``group_name``."""
+    clean = (group_name or "").strip()
+    snapshots = load_group_snapshots(path=path)
+    prev = snapshots.get(clean)
+    if reset_invited or prev is None:
+        invited = max(0, int(invited_delta))
+    else:
+        invited = max(0, prev.invited_since_last_check + int(invited_delta))
+    snap = GroupMemberSnapshot(
+        group_name=clean,
+        last_member_count=int(member_count),
+        invited_since_last_check=invited,
+        updated_at=_local_now_str(),
+    )
+    snapshots[clean] = snap
+    save_group_snapshots(snapshots, path=path)
+    return snap

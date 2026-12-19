@@ -734,6 +734,16 @@ html, body {
   display: none;
 }
 
+.summary-line.ok {
+  color: var(--success-fg);
+  font-weight: 600;
+}
+
+.summary-line.warn {
+  color: var(--warning-fg);
+  font-weight: 500;
+}
+
 /* Recent Session Info Box */
 .recent-detail {
   background: var(--info-bg);

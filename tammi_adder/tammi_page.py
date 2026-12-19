@@ -678,11 +678,15 @@ class TammiPageDriver:
         expected_selected: int,
         *,
         close_timeout_sec: float = 15.0,
-        count_timeout_sec: float = 10.0,
+        count_timeout_sec: float = 1.0,
     ) -> tuple[bool, int, int | None]:
-        """Click dialog 'Thêm', wait for modal close, and verify member count increased by K.
+        """Click dialog 'Thêm' and wait for modal close.
 
-        Never retries automatically if verification fails.
+        Tammi now sends group invitations requiring recipient confirmation for many
+        accounts, so the group's member count often does not increase immediately.
+        Confirming that the enabled 'Thêm' button was clicked and the dialog closed
+        cleanly is treated as a successful send; member count is read best-effort
+        after closing for logging and cross-session comparison.
         """
         dialog = selectors.add_member_dialog(self.page)
         actual_selected = self.selected_count()
@@ -700,20 +704,16 @@ class TammiPageDriver:
         add_btn.click()
         dialog.wait_for(state="hidden", timeout=int(close_timeout_sec * 1000))
 
-        expected_after = before_count + actual_selected
-        deadline = time.monotonic() + count_timeout_sec
+        # Brief settle read of current member count (informational only; never fails on invite delay).
+        if count_timeout_sec > 0:
+            self.page.wait_for_timeout(min(500, int(count_timeout_sec * 1000)))
         last_seen: int | None = None
-        while time.monotonic() < deadline:
-            try:
-                last_seen = self.read_member_count()
-                if last_seen == expected_after:
-                    return True, before_count, last_seen
-            except TammiPageError:
-                pass
-            self.page.wait_for_timeout(250)
+        try:
+            last_seen = self.read_member_count()
+        except TammiPageError:
+            last_seen = None
 
-        capture_failure_artifacts(self.page, self.logs_dir, "commit_verify_mismatch")
-        return False, before_count, last_seen
+        return True, before_count, last_seen
 
     def recover_ui(self, max_attempts: int = 3) -> bool:
         """Reset modal state cleanly by closing any open modal before reopening."""

@@ -239,7 +239,8 @@ def test_worker_throttle_recovery_and_verify_mismatch(tmp_path):
         worker.join(timeout=5.0)
 
 
-def test_worker_verify_mismatch_pauses_error_and_saves_artifacts(tmp_path):
+def test_worker_invite_pending_marks_added_without_pausing(tmp_path):
+    """When Tammi sends invites without immediately increasing member count, mark ADDED and finish."""
     cfg = AppConfig(
         browser_channel="chrome",
         tammi_url=_mock_url(delayMin=20, delayMax=40, verifyMismatch=1),
@@ -247,7 +248,7 @@ def test_worker_verify_mismatch_pauses_error_and_saves_artifacts(tmp_path):
         typing_delay_ms=(5, 10),
         empty_confirm_ms=200,
         lookup_timeout_sec=4.0,
-        add_batch_size=1,
+        add_batch_size=2,
         batch_rest_sec=(0.02, 0.05),
     )
     cmd_q: queue.Queue = queue.Queue()
@@ -263,9 +264,13 @@ def test_worker_verify_mismatch_pauses_error_and_saves_artifacts(tmp_path):
         _wait_for_event(evt_q, lambda e: isinstance(e, EvtLoginStatus))
         cmd_q.put(CmdConfirmGroup())
         grp, _ = _wait_for_event(evt_q, lambda e: isinstance(e, EvtGroupConfirmed))
+        assert grp.ok is True
+        assert grp.prev_member_count is None
+        assert grp.member_delta is None
 
         entries = [
             ProcessedPhoneEntry("S1", 2, "1", "0375176768", "0375176768", "", "PENDING"),
+            ProcessedPhoneEntry("S1", 3, "2", "0336689440", "0336689440", "", "PENDING"),
         ]
         cmd_q.put(
             CmdLoadJob(
@@ -280,17 +285,40 @@ def test_worker_verify_mismatch_pauses_error_and_saves_artifacts(tmp_path):
         cmd_q.put(CmdStart())
 
         _, seen = _wait_for_event(
-            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "PAUSED_ERROR", timeout=25.0
+            evt_q, lambda e: isinstance(e, EvtStateChanged) and e.state == "DONE", timeout=25.0
         )
+        states = [e.state for e in seen if isinstance(e, EvtStateChanged)]
+        assert "PAUSED_ERROR" not in states
         stats_evts = [e for e in seen if isinstance(e, EvtStatsUpdated)]
-        assert stats_evts[-1].counts.get("UNVERIFIED") == 1
-        assert stats_evts[-1].counts.get("ADDED", 0) == 0
-
-        logs_dir = data_dir / "logs"
-        assert list(logs_dir.glob("err_commit_verify_mismatch_*.png"))
+        assert stats_evts[-1].counts.get("ADDED") == 2
+        assert stats_evts[-1].counts.get("UNVERIFIED", 0) == 0
     finally:
         cmd_q.put(CmdShutdown())
         worker.join(timeout=5.0)
+
+    # Next session: group member count increased from 599 -> 606 after invitees accepted!
+    cfg2 = AppConfig(
+        browser_channel="chrome",
+        tammi_url=_mock_url(delayMin=20, delayMax=40, initialMembers=606),
+    )
+    cmd_q2: queue.Queue = queue.Queue()
+    evt_q2: queue.Queue = queue.Queue()
+    worker2 = WorkerThread(cmd_q2, evt_q2, cfg2, data_dir=data_dir, headless=True)
+    worker2.start()
+    try:
+        cmd_q2.put(CmdLaunchBrowser())
+        _wait_for_event(evt_q2, lambda e: isinstance(e, EvtLoginStatus))
+        cmd_q2.put(CmdConfirmGroup())
+        grp2, _ = _wait_for_event(evt_q2, lambda e: isinstance(e, EvtGroupConfirmed))
+        assert grp2.ok is True
+        assert grp2.member_count == 606
+        assert grp2.prev_member_count == 599
+        assert grp2.member_delta == 7
+        assert grp2.prev_invited_count == 2
+        assert grp2.prev_updated_at != ""
+    finally:
+        cmd_q2.put(CmdShutdown())
+        worker2.join(timeout=5.0)
 
 
 def test_worker_pause_and_resume_preserves_consistency(tmp_path):

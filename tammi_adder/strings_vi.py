@@ -89,7 +89,7 @@ BANNER_SESSION_EXPIRED = (
     "Phiên đăng nhập Tammi đã hết hạn. Vui lòng đăng nhập lại trong cửa sổ trình duyệt rồi nhấn Tiếp tục."
 )
 BANNER_VERIFY_FAILED = (
-    "Số lượng thành viên sau khi thêm không khớp dự kiến. Đã tạm dừng để bạn kiểm tra lại nhóm (không tự thêm lại)."
+    "Không thể hoàn tất thao tác bấm nút Thêm trong hộp thoại Tammi. Đã tạm dừng để bạn kiểm tra lại nhóm (không tự thêm lại)."
 )
 BANNER_UI_ERROR = (
     "Gặp lỗi giao diện Tammi không mong muốn. Vui lòng kiểm tra trình duyệt và ảnh chụp trong thư mục log."

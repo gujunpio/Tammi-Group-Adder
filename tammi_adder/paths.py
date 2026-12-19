@@ -56,6 +56,11 @@ def get_recent_sessions_path(base_dir: Path | str | None = None) -> Path:
     return get_app_data_dir(base_dir) / "recent_sessions.json"
 
 
+def get_group_snapshots_path(base_dir: Path | str | None = None) -> Path:
+    """Return the path to group_snapshots.json (per-group member count history)."""
+    return get_app_data_dir(base_dir) / "group_snapshots.json"
+
+
 def get_updates_dir(base_dir: Path | str | None = None) -> Path:
     """Return the directory for staged downloaded update packages."""
     path = get_app_data_dir(base_dir) / "updates"

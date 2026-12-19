@@ -38,9 +38,21 @@ from tammi_adder.events import (
     EvtStatsUpdated,
 )
 from tammi_adder.excel_io import write_results_workbook
-from tammi_adder.paths import get_db_dir, get_logs_dir, get_profile_dir, get_recent_sessions_path
+from tammi_adder.paths import (
+    get_db_dir,
+    get_group_snapshots_path,
+    get_logs_dir,
+    get_profile_dir,
+    get_recent_sessions_path,
+)
 from tammi_adder.power import SleepGuard
-from tammi_adder.sessions import RecentSession, record_recent_session
+from tammi_adder.sessions import (
+    GroupMemberSnapshot,
+    RecentSession,
+    get_group_snapshot,
+    record_group_snapshot,
+    record_recent_session,
+)
 from tammi_adder.store import JobRecord, JobStore
 from tammi_adder.tammi_page import (
     SessionExpiredError,
@@ -103,6 +115,7 @@ class WorkerThread(threading.Thread):
         self._job: JobRecord | None = None
         self._pending_load_cmd: CmdLoadJob | None = None
         self._confirmed_group_name: str = ""
+        self._session_group_baselines: dict[str, GroupMemberSnapshot | None] = {}
         self._phone_col_idx: int | None = None
         self._results_path: Path | None = None
         self._detector: RateLimitDetector | None = None
@@ -399,10 +412,91 @@ class WorkerThread(threading.Thread):
             info = self._driver.read_group_info()
             self._confirmed_group_name = info.name.strip()
             self._driver.target_group_name = self._confirmed_group_name
-            logger.info("Đã xác nhận nhóm: '%s' (%d thành viên)", self._confirmed_group_name, info.member_count)
+
+            snap_path = get_group_snapshots_path(self.data_dir)
+            if self._confirmed_group_name not in self._session_group_baselines:
+                baseline = get_group_snapshot(self._confirmed_group_name, path=snap_path)
+                self._session_group_baselines[self._confirmed_group_name] = baseline
+                try:
+                    record_group_snapshot(
+                        self._confirmed_group_name,
+                        info.member_count,
+                        invited_delta=0,
+                        reset_invited=True,
+                        path=snap_path,
+                    )
+                except OSError:
+                    pass
+            else:
+                baseline = self._session_group_baselines[self._confirmed_group_name]
+                try:
+                    record_group_snapshot(
+                        self._confirmed_group_name,
+                        info.member_count,
+                        invited_delta=0,
+                        reset_invited=False,
+                        path=snap_path,
+                    )
+                except OSError:
+                    pass
+
+            prev_count: int | None = None
+            member_delta: int | None = None
+            prev_updated_at = ""
+            prev_invited = 0
+            if baseline is not None:
+                prev_count = baseline.last_member_count
+                member_delta = info.member_count - prev_count
+                prev_updated_at = baseline.updated_at
+                prev_invited = baseline.invited_since_last_check
+                invited_note = (
+                    f", phiên trước đã gửi mời {prev_invited} số" if prev_invited > 0 else ""
+                )
+                time_note = f" lúc {prev_updated_at}" if prev_updated_at else ""
+                if member_delta > 0:
+                    logger.info(
+                        "Đã xác nhận nhóm: '%s' (%d thành viên | +%d thành viên đã chấp nhận vào nhóm so với phiên trước %d%s%s)",
+                        self._confirmed_group_name,
+                        info.member_count,
+                        member_delta,
+                        prev_count,
+                        time_note,
+                        invited_note,
+                    )
+                elif member_delta == 0:
+                    logger.info(
+                        "Đã xác nhận nhóm: '%s' (%d thành viên | Chưa tăng thêm so với phiên trước%s%s)",
+                        self._confirmed_group_name,
+                        info.member_count,
+                        time_note,
+                        invited_note,
+                    )
+                else:
+                    logger.info(
+                        "Đã xác nhận nhóm: '%s' (%d thành viên | Thay đổi %d so với phiên trước %d%s%s)",
+                        self._confirmed_group_name,
+                        info.member_count,
+                        member_delta,
+                        prev_count,
+                        time_note,
+                        invited_note,
+                    )
+            else:
+                logger.info(
+                    "Đã xác nhận nhóm: '%s' (%d thành viên)",
+                    self._confirmed_group_name,
+                    info.member_count,
+                )
+
             self._emit(
                 EvtGroupConfirmed(
-                    ok=True, group_name=self._confirmed_group_name, member_count=info.member_count
+                    ok=True,
+                    group_name=self._confirmed_group_name,
+                    member_count=info.member_count,
+                    prev_member_count=prev_count,
+                    member_delta=member_delta,
+                    prev_updated_at=prev_updated_at,
+                    prev_invited_count=prev_invited,
                 )
             )
             if self._pending_load_cmd is not None:
@@ -615,10 +709,52 @@ class WorkerThread(threading.Thread):
             return False
 
         if verified:
-            self._store.bulk_update_status(
-                self._job.id, batch, "ADDED", note=f"Thêm thành công ({before} -> {after})"
-            )
-            logger.info("Đã thêm nhóm thành công: +%d thành viên (%d -> %d)", len(batch), before, after)
+            if after is not None:
+                delta = after - before
+                if delta == len(batch):
+                    note = f"Đã thêm thành công ({before} -> {after})"
+                    logger.info(
+                        "Đã thêm nhóm thành công: +%d thành viên (%d -> %d)",
+                        len(batch),
+                        before,
+                        after,
+                    )
+                elif delta > 0:
+                    note = (
+                        f"Đã gửi thêm/mời {len(batch)} người "
+                        f"(vào ngay +{delta}: {before} -> {after}, còn lại chờ xác nhận lời mời)"
+                    )
+                    logger.info(
+                        "Đã bấm Thêm %d người (vào ngay +%d: %d -> %d; các số còn lại chờ người nhận đồng ý lời mời)",
+                        len(batch),
+                        delta,
+                        before,
+                        after,
+                    )
+                else:
+                    note = f"Đã gửi thêm/mời {len(batch)} người (chờ xác nhận lời mời; TV lúc gửi: {after})"
+                    logger.info(
+                        "Đã bấm Thêm %d người (TV hiện tại: %d -> %d; thành viên sẽ tăng sau khi đồng ý lời mời)",
+                        len(batch),
+                        before,
+                        after,
+                    )
+            else:
+                note = f"Đã gửi thêm/mời {len(batch)} người"
+                logger.info("Đã bấm Thêm %d người và đóng hộp thoại thành công.", len(batch))
+
+            self._store.bulk_update_status(self._job.id, batch, "ADDED", note=note)
+            if self._confirmed_group_name:
+                try:
+                    record_group_snapshot(
+                        self._confirmed_group_name,
+                        after if after is not None else before,
+                        invited_delta=len(batch),
+                        reset_invited=False,
+                        path=get_group_snapshots_path(self.data_dir),
+                    )
+                except OSError:
+                    pass
             self._selected_phones.clear()
             self._emit_stats()
             return True

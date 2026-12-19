@@ -145,9 +145,10 @@
     refreshButtons();
   }
 
-  function renderGroup(groupName, memberCount) {
+  function renderGroup(groupName, memberCount, deltaInfo = null) {
     state.confirmedGroupName = groupName || "";
     const pill = $("group-pill");
+    const deltaEl = $("group-delta-info");
     if (state.confirmedGroupName) {
       pill.className = "pill success";
       pill.innerHTML = `<span class="dot"></span><span></span>`;
@@ -160,9 +161,38 @@
         hint.textContent = `Đã khớp đúng nhóm '${groupName}' — tiến độ cũ đã sẵn sàng!`;
         hint.className = "hint-text ok";
       }
+      if (deltaEl) {
+        if (deltaInfo && deltaInfo.prev_member_count != null && deltaInfo.member_delta != null) {
+          const prev = deltaInfo.prev_member_count;
+          const diff = deltaInfo.member_delta;
+          const at = deltaInfo.prev_updated_at ? ` lúc ${deltaInfo.prev_updated_at}` : "";
+          const inv =
+            deltaInfo.prev_invited_count > 0
+              ? ` (phiên trước đã gửi mời ${deltaInfo.prev_invited_count} số)`
+              : "";
+          if (diff > 0) {
+            deltaEl.textContent = `So với phiên trước (${prev} thành viên${at}): +${diff} thành viên mới đã chấp nhận vào nhóm${inv}.`;
+            deltaEl.className = "summary-line ok";
+            showToast(`Nhóm tăng +${diff} thành viên đã chấp nhận vào nhóm so với phiên trước!`, "success");
+          } else if (diff === 0) {
+            deltaEl.textContent = `So với phiên trước (${prev} thành viên${at}): chưa có thêm thành viên mới chấp nhận vào nhóm${inv}.`;
+            deltaEl.className = "summary-line";
+          } else {
+            deltaEl.textContent = `So với phiên trước (${prev} thành viên${at}): thay đổi ${diff} thành viên (${prev} → ${memberCount})${inv}.`;
+            deltaEl.className = "summary-line warn";
+          }
+        } else {
+          deltaEl.textContent = "";
+          deltaEl.className = "summary-line";
+        }
+      }
     } else {
       pill.className = "pill";
       pill.textContent = "Chưa chọn nhóm";
+      if (deltaEl) {
+        deltaEl.textContent = "";
+        deltaEl.className = "summary-line";
+      }
     }
     refreshButtons();
   }
@@ -436,7 +466,7 @@
           break;
         case "group":
           if (evt.ok) {
-            renderGroup(evt.group_name, evt.member_count);
+            renderGroup(evt.group_name, evt.member_count, evt);
           } else {
             showToast(evt.error || "Chưa xác nhận được nhóm.", "warning");
           }

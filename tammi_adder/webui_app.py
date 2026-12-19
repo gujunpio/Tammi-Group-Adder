@@ -594,6 +594,10 @@ class WebUiBridge:
                     "group_name": evt.group_name,
                     "member_count": evt.member_count,
                     "error": evt.error,
+                    "prev_member_count": evt.prev_member_count,
+                    "member_delta": evt.member_delta,
+                    "prev_updated_at": evt.prev_updated_at,
+                    "prev_invited_count": evt.prev_invited_count,
                 }
             )
         elif isinstance(evt, EvtStatsUpdated):

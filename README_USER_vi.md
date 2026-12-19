@@ -1,4 +1,4 @@
-# Hướng dẫn sử dụng Tammi Group Adder (Version 1.4.2)
+# Hướng dẫn sử dụng Tammi Group Adder (Version 1.4.3)
 
 Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm chat Tammi (`https://tammi.vn/chat`), tự động gom nhóm theo lô và tự động tạm nghỉ khi gặp giới hạn tìm kiếm.
 
@@ -7,7 +7,7 @@ Công cụ hỗ trợ thêm thành viên hàng loạt từ file Excel vào nhóm
 ## 1. Cài đặt nhanh trên máy khác (không cần cài Python)
 
 1. **Điều kiện máy tính:** Windows 10 hoặc Windows 11, đã cài sẵn **Google Chrome** (hoặc **Microsoft Edge**).
-2. **Tải & giải nén:** Chép file **`TammiAdder_v1.4.2.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
+2. **Tải & giải nén:** Chép file **`TammiAdder_v1.4.3.zip`** sang máy cần cài → nhấp chuột phải chọn **Extract All...** (giải nén) vào thư mục riêng có quyền ghi, ví dụ `D:\TammiAdder\` *(tránh giải nén vào `C:\Program Files`)*.
 3. **Mở phần mềm:** Mở thư mục vừa giải nén và nhấp đúp **`TammiAdder.exe`** (nhớ giữ nguyên cả thư mục `_internal` đi kèm cạnh file `.exe`, không tách riêng file `.exe` ra ngoài).
    - *Lưu ý Edge WebView2:* Nếu máy Windows 10 cũ chưa có **Microsoft Edge WebView2**, app sẽ tự hỏi bạn có muốn **Cài đặt tự động (~1 phút)** (đã đính kèm sẵn bộ cài chính hãng Microsoft) hay **Dùng giao diện tiêu chuẩn** ngay lập tức. Bạn chỉ cần bấm 1 lần duy nhất; mọi thứ đều gộp trong **`TammiAdder.exe`**.
 4. **Cài đặt lần đầu trên máy mới:**
@@ -40,7 +40,7 @@ Vì phần mềm chưa ký số doanh nghiệp, Windows có thể hiện bảng 
 
 3. **Bước 3 – Xác nhận nhóm:**
    - Trong cửa sổ Chrome Tammi, mở đúng **nhóm chat** cần thêm người (đảm bảo nhìn thấy tên nhóm và bảng **"Thông tin chung"** bên phải).
-   - Quay lại app và nhấn **"Xác nhận nhóm"** để kiểm tra tên nhóm và số thành viên hiện tại.
+   - Quay lại app và nhấn **"Xác nhận nhóm"** để kiểm tra tên nhóm và số thành viên hiện tại. Nếu trước đó bạn đã chạy nhóm này, tool sẽ tự động so sánh với mốc phiên trước và báo số thành viên mới đã chấp nhận lời mời vào nhóm.
 
 4. **Chạy & Theo dõi:**
    - Nhấn **"Bắt đầu"** để tool tự động quét và thêm thành viên.
